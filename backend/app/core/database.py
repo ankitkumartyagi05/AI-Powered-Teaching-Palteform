@@ -2,18 +2,13 @@
 import logging
 from typing import AsyncGenerator
 
-from sqlalchemy import text
+from sqlalchemy import MetaData, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy import MetaData
-from sqlalchemy.orm import DeclarativeBase
-
-class Base(DeclarativeBase):
-    metadata = MetaData(schema="public")
 from sqlalchemy.orm import DeclarativeBase
 
 from app.core.config import get_settings
@@ -22,45 +17,33 @@ logger = logging.getLogger(__name__)
 
 
 class Base(DeclarativeBase):
-    pass
+    """All application tables belong to Supabase public schema."""
+    metadata = MetaData(schema="public")
 
 
 def normalize_database_url(url: str) -> str:
     """Normalize database URLs for SQLAlchemy async drivers."""
 
     if url.startswith("postgres://"):
-        return url.replace(
-            "postgres://",
-            "postgresql+asyncpg://",
-            1,
-        )
+        return url.replace("postgres://", "postgresql+asyncpg://", 1)
 
     if url.startswith("postgresql://"):
-        return url.replace(
-            "postgresql://",
-            "postgresql+asyncpg://",
-            1,
-        )
+        return url.replace("postgresql://", "postgresql+asyncpg://", 1)
 
     if url.startswith("sqlite:///"):
-        return url.replace(
-            "sqlite:///",
-            "sqlite+aiosqlite:///",
-            1,
-        )
+        return url.replace("sqlite:///", "sqlite+aiosqlite:///", 1)
 
     return url
 
 
 settings = get_settings()
-
 DATABASE_URL = normalize_database_url(settings.DATABASE_URL)
 
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is not configured")
 
 if (
-    settings.APP_ENV.lower() == "production"
+    settings.APP_ENV.lower() in ("production", "prod")
     and DATABASE_URL.startswith("sqlite")
 ):
     raise RuntimeError(
@@ -83,22 +66,16 @@ AsyncSessionLocal = async_sessionmaker(
     autoflush=False,
 )
 
-
 active_db_mode = "not_initialized"
 
 
 async def init_db_with_fallback() -> None:
-    """
-    Initialize the configured database.
-
-    Production never silently falls back to SQLite.
-    Database initialization errors are logged and re-raised.
-    """
+    """Initialize application tables without silently falling back."""
 
     global active_db_mode
 
     try:
-        # Import all models before creating tables.
+        # Register all ORM models before creating tables.
         import app.models  # noqa: F401
 
         logger.info("Checking configured database connection...")
@@ -106,17 +83,12 @@ async def init_db_with_fallback() -> None:
         async with engine.begin() as connection:
             await connection.execute(text("SELECT 1"))
 
-            logger.info(
-                "Database connection successful. "
-                "Creating/checking application tables..."
-            )
+            logger.info("Database connected. Creating application tables...")
 
             await connection.run_sync(Base.metadata.create_all)
 
         active_db_mode = (
-            "sqlite"
-            if DATABASE_URL.startswith("sqlite")
-            else "postgres"
+            "sqlite" if DATABASE_URL.startswith("sqlite") else "postgres"
         )
 
         logger.info(
@@ -136,7 +108,6 @@ async def init_db_with_fallback() -> None:
             "DATABASE INITIALIZATION FAILED. "
             "No SQLite fallback will be attempted."
         )
-
         raise
 
 

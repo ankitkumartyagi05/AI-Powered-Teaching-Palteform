@@ -1,4 +1,3 @@
-
 import logging
 from typing import AsyncGenerator
 
@@ -17,7 +16,8 @@ logger = logging.getLogger(__name__)
 
 
 class Base(DeclarativeBase):
-    """All application tables belong to Supabase public schema."""
+    """Base class for application tables in the Supabase public schema."""
+
     metadata = MetaData(schema="public")
 
 
@@ -70,21 +70,21 @@ active_db_mode = "not_initialized"
 
 
 async def init_db_with_fallback() -> None:
-    """Initialize application tables without silently falling back."""
+    """Initialize application tables; never silently fall back to SQLite."""
 
     global active_db_mode
 
     try:
-        # Register all ORM models before creating tables.
+        # Import models so all mapped tables are registered on Base.metadata.
         import app.models  # noqa: F401
 
         logger.info("Checking configured database connection...")
 
         async with engine.begin() as connection:
             await connection.execute(text("SELECT 1"))
+            logger.info("Database connected. Creating missing application tables...")
 
-            logger.info("Database connected. Creating application tables...")
-
+            # create_all creates missing tables; it does NOT migrate existing columns.
             await connection.run_sync(Base.metadata.create_all)
 
         active_db_mode = (
@@ -95,7 +95,6 @@ async def init_db_with_fallback() -> None:
             "Database initialization successful. Mode: %s",
             active_db_mode,
         )
-
         logger.info(
             "Registered SQLAlchemy tables: %s",
             ", ".join(sorted(Base.metadata.tables.keys())),
@@ -103,7 +102,6 @@ async def init_db_with_fallback() -> None:
 
     except Exception:
         active_db_mode = "failed"
-
         logger.exception(
             "DATABASE INITIALIZATION FAILED. "
             "No SQLite fallback will be attempted."

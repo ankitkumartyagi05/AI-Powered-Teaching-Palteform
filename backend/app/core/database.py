@@ -9,6 +9,11 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy import MetaData
+from sqlalchemy.orm import DeclarativeBase
+
+class Base(DeclarativeBase):
+    metadata = MetaData(schema="public")
 from sqlalchemy.orm import DeclarativeBase
 
 from app.core.config import get_settings

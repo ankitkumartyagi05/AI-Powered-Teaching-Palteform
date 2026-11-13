@@ -1,0 +1,5 @@
+# Cloudflare Pages Reverse Proxy & Fallback Rules
+# Update the API URL below to point to your deployed FastAPI backend when hosting statically:
+/api/* https://api.vidyora.ai/api/:splat 200
+/* /pages/404.html 404
+

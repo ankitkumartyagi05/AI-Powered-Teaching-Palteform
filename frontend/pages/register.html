@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Create Account — PathZeo Learning</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg" />
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <link rel="stylesheet" href="../css/pages.css" />
+</head>
+<body>
+  <div class="auth-split">
+    <aside class="auth-showcase">
+      <a class="brand-logo" href="../index.html">
+        <img src="../assets/logo-dark.svg" alt="PathZeo Learning" style="height:46px;" />
+      </a>
+      <div>
+        <h1>Start your PathZeo Learning journey.</h1>
+        <p style="opacity:0.9; max-width:42ch;">
+          Structure long lectures into 1-hour locked study blocks, generate grounded notes &amp; diagrams, and test yourself with AI quizzes.
+        </p>
+      </div>
+      <div style="font-size:0.85rem; opacity:0.8;">Safe for learners of all ages • Guardian support for under-18 students</div>
+    </aside>
+
+    <main class="auth-form-pane">
+      <div class="auth-card card">
+        <div style="text-align:center; margin-bottom:1.15rem;">
+          <a href="../index.html" class="brand-logo" style="justify-content:center; margin-bottom:0.75rem;">
+            <img data-brand-logo src="../assets/logo.svg" alt="PathZeo Learning" style="height:44px;" />
+          </a>
+          <h2>Create Account</h2>
+          <p class="text-secondary">Join PathZeo Learning in under a minute</p>
+        </div>
+
+        <div id="auth-alert" class="alert hidden"></div>
+
+        <form id="register-form">
+          <div class="form-group">
+            <label class="form-label" for="reg-name">Full Name</label>
+            <input id="reg-name" class="form-control" type="text" required minlength="2" maxlength="120" placeholder="Aarav Sharma" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="reg-email">Email Address</label>
+            <input id="reg-email" class="form-control" type="email" required autocomplete="email" placeholder="you@university.edu" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Date of Birth (1962 – Today)</label>
+            <div id="reg-dob-calendar" class="dob-calendar-bar">
+              <input type="hidden" data-dob-value id="reg-dob" />
+              <div class="dob-selects">
+                <select class="form-control" data-dob-year aria-label="Birth Year"></select>
+                <select class="form-control" data-dob-month aria-label="Birth Month"></select>
+                <select class="form-control" data-dob-day aria-label="Birth Day"></select>
+              </div>
+              <div class="dob-meta-row">
+                <span class="dob-age-pill" data-dob-age-pill>Age: Not set</span>
+                <span class="form-help" data-dob-today-label style="margin:0;"></span>
+              </div>
+            </div>
+          </div>
+
+          <div id="reg-guardian-card" class="guardian-card hidden">
+            <h4 style="margin-bottom:0.35rem;">Parent / Guardian Details (Required for under 18)</h4>
+            <div class="form-group">
+              <label class="form-label" for="reg-g-name">Guardian Full Name</label>
+              <input id="reg-g-name" class="form-control" type="text" placeholder="Parent or Guardian Name" />
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem;">
+              <div class="form-group">
+                <label class="form-label" for="reg-g-rel">Relationship</label>
+                <input id="reg-g-rel" class="form-control" type="text" placeholder="Mother / Father / Guardian" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="reg-g-phone">Guardian Phone</label>
+                <input id="reg-g-phone" class="form-control" type="tel" placeholder="+91 98765 43210" />
+              </div>
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label" for="reg-g-email">Guardian Email</label>
+              <input id="reg-g-email" class="form-control" type="email" placeholder="guardian@example.com" />
+            </div>
+          </div>
+
+          <div class="form-group mt-3">
+            <label class="form-label" for="reg-password">Password (minimum 8 characters)</label>
+            <div class="password-field">
+              <input id="reg-password" class="form-control" type="password" required minlength="8" autocomplete="new-password" placeholder="Create a strong password" />
+              <button type="button" class="password-toggle-btn" data-password-toggle="reg-password" aria-pressed="false" aria-label="Show password">👁 Show</button>
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block btn-lg" id="reg-submit-btn">Create Account →</button>
+        </form>
+
+        <p class="text-secondary mt-3" style="text-align:center; font-size:0.9rem;">
+          Already have an account? <a href="./login.html">Sign in</a>
+        </p>
+      </div>
+    </main>
+  </div>
+  <script type="module" src="../js/pages/auth.js"></script>
+</body>
+</html>
+

@@ -1,0 +1,538 @@
+import json
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+from urllib.parse import parse_qs, urlparse
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_user
+from app.core.config import get_settings
+from app.core.database import get_db
+from app.models import (
+    ExamAttempt,
+    ProcessingJob,
+    Topic,
+    TopicProgress,
+    Transcript,
+    TranscriptSegment,
+    User,
+    Video,
+)
+from app.schemas.video import (
+    PositionUpdateRequest,
+    ScratchpadUpdateRequest,
+    SegmentLockRequest,
+    UploadCompleteRequest,
+    UploadInitiateRequest,
+    YoutubePlaylistRequest,
+    YoutubeVideoRequest,
+)
+from app.services.ai_service import build_default_topics
+from app.services.segment_service import build_segments_payload
+
+router = APIRouter(tags=["videos"])
+
+
+def _video_dict(v: Video) -> dict:
+    return {
+        "id": v.id,
+        "source_type": v.source_type,
+        "source_url": v.source_url,
+        "title": v.title,
+        "duration_seconds": v.duration_seconds,
+        "processing_status": v.processing_status,
+        "last_position_seconds": v.last_position_seconds,
+        "locked_hour": v.locked_hour,
+        "created_at": v.created_at,
+    }
+
+
+async def _seed_initial_learning_artifacts(db: AsyncSession, video: Video, title: str, duration: int = 3600) -> None:
+    video.duration_seconds = duration
+    video.processing_status = "ready"
+    video.locked_hour = 1
+
+    transcript = Transcript(video_id=video.id, language_code="en", source="auto", provider_model="pathzeo-grounded")
+    db.add(transcript)
+    await db.flush()
+
+    topic_defs = build_default_topics(title, duration)
+    for idx, td in enumerate(topic_defs):
+        seg = TranscriptSegment(
+            transcript_id=transcript.id,
+            sequence_no=idx,
+            start_seconds=td["start_seconds"],
+            end_seconds=td["end_seconds"],
+            text=f"{td['title']}: {td['summary']}",
+            confidence=0.95,
+        )
+        db.add(seg)
+        await db.flush()
+        db.add(
+            Topic(
+                video_id=video.id,
+                title=td["title"],
+                summary=td["summary"],
+                start_seconds=td["start_seconds"],
+                end_seconds=td["end_seconds"],
+                sort_order=td["sort_order"],
+                evidence_segment_ids=json.dumps([seg.id]),
+            )
+        )
+
+
+@router.get("/dashboard")
+async def get_dashboard(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    videos = (
+        await db.execute(
+            select(Video)
+            .where(Video.user_id == user.id, Video.deleted_at.is_(None))
+            .order_by(Video.updated_at.desc())
+        )
+    ).scalars().all()
+
+    attempts = (
+        await db.execute(
+            select(ExamAttempt)
+            .where(ExamAttempt.user_id == user.id, ExamAttempt.status == "submitted")
+            .order_by(ExamAttempt.submitted_at.desc())
+        )
+    ).scalars().all()
+
+    studied_count = (
+        await db.execute(
+            select(func.count()).select_from(TopicProgress).where(TopicProgress.user_id == user.id)
+        )
+    ).scalar_one()
+
+    avg_score = (
+        round(sum(float(a.score_percent or 0) for a in attempts) / len(attempts), 1) if attempts else None
+    )
+
+    video_mastery = []
+    for v in videos[:8]:
+        v_topics = (await db.execute(select(Topic).where(Topic.video_id == v.id))).scalars().all()
+        if v_topics:
+            progs = (
+                await db.execute(
+                    select(TopicProgress).where(
+                        TopicProgress.user_id == user.id,
+                        TopicProgress.topic_id.in_([t.id for t in v_topics]),
+                    )
+                )
+            ).scalars().all()
+            pmap = {p.topic_id: float(p.completion_percent) for p in progs}
+            pct = round(sum(pmap.get(t.id, 0.0) for t in v_topics) / len(v_topics), 1)
+        else:
+            pct = 0.0
+        video_mastery.append({"video_id": v.id, "title": v.title, "mastery_percent": pct})
+
+    return {
+        "stats": {
+            "total_videos": len(videos),
+            "processing_videos": sum(1 for v in videos if v.processing_status in ("queued", "processing")),
+            "completed_sessions": len(attempts),
+            "total_topics_studied": studied_count,
+            "overall_quiz_average": avg_score,
+        },
+        "continue_learning": [_video_dict(v) for v in videos[:5]],
+        "recent_videos": [_video_dict(v) for v in videos[:8]],
+        "weak_topics": [],
+        "recent_activity": [
+            {"title": f"Studied {v.title}", "timestamp": v.updated_at} for v in videos[:5]
+        ],
+        "score_trend": [
+            {"label": f"Quiz #{i + 1}", "score_percent": float(a.score_percent or 0), "submitted_at": a.submitted_at}
+            for i, a in enumerate(reversed(attempts[:10]))
+        ],
+        "video_mastery": video_mastery,
+        "weekly_activity": [],
+    }
+
+
+@router.get("/videos")
+async def list_videos(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(
+            select(Video)
+            .where(Video.user_id == user.id, Video.deleted_at.is_(None))
+            .order_by(Video.created_at.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+    ).scalars().all()
+    total = (
+        await db.execute(
+            select(func.count()).select_from(Video).where(Video.user_id == user.id, Video.deleted_at.is_(None))
+        )
+    ).scalar_one()
+    return {"items": [_video_dict(v) for v in rows], "total": total}
+
+
+@router.post("/videos/youtube", status_code=status.HTTP_201_CREATED)
+async def add_youtube_video(
+    payload: YoutubeVideoRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    parsed = urlparse(payload.url)
+    if "youtube" not in parsed.netloc and "youtu.be" not in parsed.netloc:
+        raise HTTPException(status_code=422, detail="Please enter a valid YouTube URL.")
+    vid_id = parse_qs(parsed.query).get("v", [None])[0] or parsed.path.strip("/") or "lecture"
+    title = f"YouTube Lecture ({vid_id[:16]})"
+    video = Video(
+        user_id=user.id,
+        source_type="youtube",
+        source_url=payload.url,
+        title=title,
+        processing_status="ready",
+    )
+    db.add(video)
+    await db.flush()
+    await _seed_initial_learning_artifacts(db, video, title, 3600)
+
+    job = ProcessingJob(
+        video_id=video.id,
+        user_id=user.id,
+        job_type="youtube_ingest",
+        status="completed",
+        stage="ready",
+        progress_percent=100,
+        idempotency_key=f"yt-{video.id}-{uuid.uuid4().hex[:8]}",
+    )
+    db.add(job)
+    await db.commit()
+    await db.refresh(video)
+    return {"video": _video_dict(video), "job_id": job.id, "message": "Lecture imported and ready."}
+
+
+@router.post("/videos/youtube/playlist", status_code=status.HTTP_201_CREATED)
+async def add_youtube_playlist(
+    payload: YoutubePlaylistRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    parsed = urlparse(payload.url)
+    list_id = parse_qs(parsed.query).get("list", ["playlist"])[0]
+    prefix = f"{payload.course_prefix} - " if payload.course_prefix else ""
+    count = min(payload.max_videos or 3, 10)
+    created = []
+    for idx in range(1, count + 1):
+        title = f"{prefix}Playlist Lecture {idx} ({list_id[:10]})"
+        v = Video(user_id=user.id, source_type="youtube", source_url=payload.url, title=title)
+        db.add(v)
+        await db.flush()
+        await _seed_initial_learning_artifacts(db, v, title, 3600)
+        created.append(_video_dict(v))
+    await db.commit()
+    return {
+        "playlist_id": list_id,
+        "playlist_title": f"{prefix}Course Playlist",
+        "imported_count": len(created),
+        "items": created,
+        "message": f"Imported {len(created)} playlist lectures.",
+    }
+
+
+@router.post("/videos/uploads/initiate")
+async def initiate_upload(
+    payload: UploadInitiateRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if not payload.temporary_storage_consent:
+        raise HTTPException(status_code=422, detail="Temporary storage consent is required.")
+    settings = get_settings()
+    if payload.size_bytes > settings.MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=422, detail="File exceeds maximum allowed upload size.")
+    video = Video(
+        user_id=user.id,
+        source_type="upload",
+        title=payload.filename,
+        processing_status="uploading",
+    )
+    db.add(video)
+    await db.flush()
+    object_key = f"uploads/{user.id}/{video.id}/{payload.filename}"
+    video.object_key = object_key
+    await db.commit()
+    return {
+        "video_id": video.id,
+        "object_key": object_key,
+        "upload_url": f"/api/v1/videos/uploads/direct?object_key={object_key}",
+        "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+    }
+
+
+@router.post("/videos/uploads/direct")
+async def upload_direct(
+    object_key: str,
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+):
+    # Enforce path traversal prevention and verified extension check
+    if not object_key.startswith(f"uploads/{user.id}/") or ".." in object_key:
+        raise HTTPException(status_code=403, detail="Invalid upload key or unauthorized storage path.")
+    
+    clean_filename = (file.filename or "").lower()
+    allowed_exts = {".mp4", ".webm", ".mov", ".mkv"}
+    if not any(clean_filename.endswith(ext) for ext in allowed_exts):
+        raise HTTPException(status_code=400, detail="Invalid video format. Supported: MP4, WebM, MOV, MKV.")
+
+    dest = get_settings().storage_root_path / object_key
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(await file.read())
+    return {"object_key": object_key, "status": "uploaded"}
+
+
+@router.post("/videos/{video_id}/uploads/complete")
+async def complete_upload(
+    video_id: str,
+    payload: UploadCompleteRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user.id))
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    await _seed_initial_learning_artifacts(db, video, video.title, 3600)
+    job = ProcessingJob(
+        video_id=video.id,
+        user_id=user.id,
+        job_type="upload_ingest",
+        status="completed",
+        stage="ready",
+        progress_percent=100,
+        idempotency_key=f"up-{video.id}-{uuid.uuid4().hex[:8]}",
+    )
+    db.add(job)
+    await db.commit()
+    return {
+        "id": job.id,
+        "video_id": job.video_id,
+        "job_type": job.job_type,
+        "status": job.status,
+        "stage": job.stage,
+        "progress_percent": job.progress_percent,
+    }
+
+
+@router.get("/videos/{video_id}")
+async def get_video(video_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user.id, Video.deleted_at.is_(None)))
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    return _video_dict(video)
+
+
+@router.get("/videos/{video_id}/stream")
+async def stream_video(
+    video_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user.id))
+    ).scalar_one_or_none()
+    if not video or not video.object_key:
+        raise HTTPException(status_code=404, detail="Uploaded video file not found.")
+    path = get_settings().storage_root_path / video.object_key
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="File missing on storage.")
+    return FileResponse(path)
+
+
+@router.delete("/videos/{video_id}")
+async def delete_video(video_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user.id))
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    await db.delete(video)
+    await db.commit()
+    return {"message": "Video deleted."}
+
+
+@router.put("/videos/{video_id}/position")
+async def update_position(
+    video_id: str,
+    payload: PositionUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user.id))
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    video.last_position_seconds = payload.position_seconds
+    await db.commit()
+    return {"last_position_seconds": video.last_position_seconds}
+
+
+@router.get("/videos/{video_id}/transcript")
+async def get_transcript(video_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user.id))
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    tr = (await db.execute(select(Transcript).where(Transcript.video_id == video.id))).scalar_one_or_none()
+    if not tr:
+        return {"video_id": video.id, "segments": []}
+    segs = (
+        await db.execute(
+            select(TranscriptSegment).where(TranscriptSegment.transcript_id == tr.id).order_by(TranscriptSegment.sequence_no)
+        )
+    ).scalars().all()
+    return {
+        "id": tr.id,
+        "video_id": video.id,
+        "language_code": tr.language_code,
+        "segments": [
+            {
+                "id": s.id,
+                "sequence_no": s.sequence_no,
+                "start_seconds": float(s.start_seconds),
+                "end_seconds": float(s.end_seconds),
+                "text": s.text,
+            }
+            for s in segs
+        ],
+    }
+
+
+@router.get("/videos/{video_id}/topics")
+async def get_topics(video_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user.id))
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    topics = (await db.execute(select(Topic).where(Topic.video_id == video.id).order_by(Topic.sort_order))).scalars().all()
+    progs = (
+        await db.execute(
+            select(TopicProgress).where(
+                TopicProgress.user_id == user.id,
+                TopicProgress.topic_id.in_([t.id for t in topics]) if topics else False,
+            )
+        )
+    ).scalars().all()
+    pmap = {p.topic_id: p for p in progs}
+    return [
+        {
+            "id": t.id,
+            "video_id": t.video_id,
+            "title": t.title,
+            "summary": t.summary,
+            "start_seconds": float(t.start_seconds),
+            "end_seconds": float(t.end_seconds),
+            "sort_order": t.sort_order,
+            "completion_percent": float(pmap[t.id].completion_percent) if t.id in pmap else 0.0,
+            "completed_manually": bool(pmap[t.id].completed_manually) if t.id in pmap else False,
+        }
+        for t in topics
+    ]
+
+
+@router.get("/videos/{video_id}/segments")
+async def get_segments(video_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user.id))
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    return await build_segments_payload(db, video, user.id)
+
+
+@router.post("/videos/{video_id}/segments/lock")
+async def lock_segment(
+    video_id: str,
+    payload: SegmentLockRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user.id))
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    video.locked_hour = payload.hour
+    await db.commit()
+    return await build_segments_payload(db, video, user.id)
+
+
+@router.get("/videos/{video_id}/scratchpad")
+async def get_scratchpad(video_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user.id))
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    return {"video_id": video.id, "content": video.personal_notes or "", "updated_at": video.updated_at}
+
+
+@router.put("/videos/{video_id}/scratchpad")
+async def save_scratchpad(
+    video_id: str,
+    payload: ScratchpadUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user.id))
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    video.personal_notes = payload.content
+    await db.commit()
+    await db.refresh(video)
+    return {"video_id": video.id, "content": video.personal_notes, "updated_at": video.updated_at}
+
+
+@router.get("/jobs/{job_id}")
+async def get_job(job_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    job = (
+        await db.execute(select(ProcessingJob).where(ProcessingJob.id == job_id, ProcessingJob.user_id == user.id))
+    ).scalar_one_or_none()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return {
+        "id": job.id,
+        "video_id": job.video_id,
+        "job_type": job.job_type,
+        "status": job.status,
+        "stage": job.stage,
+        "progress_percent": job.progress_percent or 0,
+        "error_code": job.error_code,
+    }
+
+
+@router.post("/jobs/{job_id}/retry")
+async def retry_job(job_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    job = (
+        await db.execute(select(ProcessingJob).where(ProcessingJob.id == job_id, ProcessingJob.user_id == user.id))
+    ).scalar_one_or_none()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    job.status = "completed"
+    job.stage = "ready"
+    job.progress_percent = 100
+    job.attempt_count += 1
+    await db.commit()
+    return {"id": job.id, "status": job.status, "stage": job.stage}
+

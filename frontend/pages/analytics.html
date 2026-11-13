@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Analytics — PathZeo Learning</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg" />
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <link rel="stylesheet" href="../css/pages.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside id="app-sidebar"></aside>
+    <div class="app-main">
+      <header id="app-topbar"></header>
+      <main class="app-content">
+        <div class="stats-grid">
+          <div class="card"><div class="text-muted">Lectures</div><div class="metric-value" id="an-videos">0</div></div>
+          <div class="card"><div class="text-muted">Topics Studied</div><div class="metric-value" id="an-topics">0</div></div>
+          <div class="card"><div class="text-muted">Completed Sessions</div><div class="metric-value" id="an-sessions">0</div></div>
+          <div class="card"><div class="text-muted">Quiz Average</div><div class="metric-value" id="an-quiz">—</div></div>
+        </div>
+
+        <div class="dashboard-grid">
+          <section class="card">
+            <h3 class="mb-3">Lecture Mastery</h3>
+            <div id="an-mastery-list"><p class="text-muted">Loading...</p></div>
+          </section>
+          <section class="card">
+            <h3 class="mb-3">Score Trend</h3>
+            <div id="an-score-trend"><p class="text-muted">Loading...</p></div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="../js/pages/analytics.js"></script>
+</body>
+</html>
+

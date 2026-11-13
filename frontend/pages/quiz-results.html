@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quiz Results — PathZeo Learning</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg" />
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <link rel="stylesheet" href="../css/pages.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside id="app-sidebar"></aside>
+    <div class="app-main">
+      <header id="app-topbar"></header>
+      <main class="app-content">
+        <div class="card" style="max-width:820px; margin:0 auto;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
+            <div>
+              <h2>Quiz Results</h2>
+              <p class="text-secondary" id="res-summary">Calculating score...</p>
+            </div>
+            <div class="metric-value" id="res-score">—</div>
+          </div>
+          <div id="res-breakdown" class="mt-4"></div>
+          <div class="mt-4">
+            <a id="res-back-btn" href="./videos.html" class="btn btn-primary">Back to Lectures</a>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="../js/pages/quiz-results.js"></script>
+</body>
+</html>
+

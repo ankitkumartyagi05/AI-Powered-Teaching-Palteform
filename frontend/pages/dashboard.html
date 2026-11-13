@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard — PathZeo Learning</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg" />
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <link rel="stylesheet" href="../css/pages.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside id="app-sidebar"></aside>
+    <div class="app-main">
+      <header id="app-topbar"></header>
+      <main class="app-content">
+        <div class="stats-grid">
+          <div class="card">
+            <div class="text-muted">Total Lectures</div>
+            <div class="metric-value" id="stat-total-videos">0</div>
+          </div>
+          <div class="card">
+            <div class="text-muted">Processing</div>
+            <div class="metric-value" id="stat-processing">0</div>
+          </div>
+          <div class="card">
+            <div class="text-muted">Completed Sessions</div>
+            <div class="metric-value" id="stat-completed">0</div>
+          </div>
+          <div class="card">
+            <div class="text-muted">Quiz Average</div>
+            <div class="metric-value" id="stat-quiz-avg">—</div>
+          </div>
+        </div>
+
+        <div class="dashboard-grid">
+          <section class="card">
+            <div class="card-header">
+              <h3>Continue Learning</h3>
+              <a href="./videos.html" class="btn btn-ghost btn-sm">All Lectures →</a>
+            </div>
+            <div id="continue-learning-list">
+              <p class="text-muted">Loading your lectures...</p>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <h3>Weak Topics to Review</h3>
+              <a href="./analytics.html" class="btn btn-ghost btn-sm">Analytics</a>
+            </div>
+            <div id="weak-topics-list">
+              <p class="text-muted">Loading topic insights...</p>
+            </div>
+          </section>
+        </div>
+
+        <section class="card mt-4">
+          <div class="card-header">
+            <h3>Recent Activity</h3>
+          </div>
+          <div id="recent-activity-list">
+            <p class="text-muted">No recent activity yet.</p>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="../js/pages/dashboard.js"></script>
+</body>
+</html>
+

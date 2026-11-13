@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" fill="none">
+  <defs>
+    <linearGradient id="vp-bg" x1="0" y1="0" x2="800" y2="450" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B2418"/>
+      <stop offset="50%" stop-color="#14532D"/>
+      <stop offset="100%" stop-color="#06163A"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#vp-bg)"/>
+  <circle cx="400" cy="225" r="56" fill="#16A34A" fill-opacity="0.22" stroke="#22C55E" stroke-width="2"/>
+  <polygon points="388,198 388,252 432,225" fill="#F8FAFC"/>
+  <text x="400" y="318" text-anchor="middle" font-family="Inter, sans-serif" font-size="18" font-weight="600" fill="#E2E8F0">PathZeo Learning Lecture Player</text>
+</svg>
+

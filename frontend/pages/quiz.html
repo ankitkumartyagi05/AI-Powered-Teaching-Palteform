@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Practice Quiz — PathZeo Learning</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg" />
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <link rel="stylesheet" href="../css/pages.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside id="app-sidebar"></aside>
+    <div class="app-main">
+      <header id="app-topbar"></header>
+      <main class="app-content">
+        <div class="card" style="max-width:820px; margin:0 auto;">
+          <h2 class="mb-2">Practice Exam</h2>
+          <p class="text-secondary mb-4" id="quiz-subtitle">Answer all questions and submit for instant review.</p>
+          <form id="quiz-form">
+            <div id="quiz-questions-list"><p class="text-muted">Loading questions...</p></div>
+            <button type="submit" class="btn btn-primary btn-lg mt-3" id="quiz-submit-btn">Submit Answers</button>
+          </form>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="../js/pages/quiz.js"></script>
+</body>
+</html>
+

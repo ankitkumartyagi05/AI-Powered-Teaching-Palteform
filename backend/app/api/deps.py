@@ -1,0 +1,91 @@
+from typing import Optional
+from fastapi import Cookie, Depends, Header, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.core.security import decode_access_token
+from app.models import User
+
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+async def get_current_user(
+    request: Request,
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    access_token_cookie: Optional[str] = Cookie(None, alias="pz_access_token"),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """
+    Extracts and authenticates user from Authorization header or secure HttpOnly cookie.
+    Validates token signature and checks database role, active status, and permissions.
+    """
+    token = None
+    if creds and creds.credentials:
+        token = creds.credentials
+    elif access_token_cookie:
+        token = access_token_cookie
+
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated. Access token required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    payload = decode_access_token(token)
+    if not payload or not payload.get("sub"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid, expired, or malformed authentication token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    user = (await db.execute(select(User).where(User.id == payload["sub"]))).scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account not found.")
+    if not user.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is deactivated.")
+
+    # Database-driven role verification: token role must match active DB role
+    if payload.get("role") and payload["role"] != user.role:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Security privileges have changed. Please log in again.",
+        )
+
+    return user
+
+
+async def get_optional_user(
+    request: Request,
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    access_token_cookie: Optional[str] = Cookie(None, alias="pz_access_token"),
+    db: AsyncSession = Depends(get_db),
+) -> Optional[User]:
+    token = None
+    if creds and creds.credentials:
+        token = creds.credentials
+    elif access_token_cookie:
+        token = access_token_cookie
+
+    if not token:
+        return None
+    payload = decode_access_token(token)
+    if not payload or not payload.get("sub"):
+        return None
+    user = (await db.execute(select(User).where(User.id == payload["sub"]))).scalar_one_or_none()
+    if not user or not user.is_active:
+        return None
+    return user
+
+
+async def require_admin(user: User = Depends(get_current_user)) -> User:
+    """Enforces strict database-driven administrator role verification."""
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access forbidden: administrator privileges required.",
+        )
+    return user

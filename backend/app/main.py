@@ -1,0 +1,77 @@
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from app.api.v1.router import api_router
+from app.core.config import PROJECT_ROOT, get_settings
+from app.core.database import engine, init_db_with_fallback
+from app.core.rate_limit import limiter
+import app.models  # noqa: F401 - register all SQLAlchemy models
+
+settings = get_settings()
+logging.basicConfig(level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO))
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    logger.info("Starting %s in %s mode...", settings.APP_NAME, settings.APP_ENV)
+    await init_db_with_fallback()
+    yield
+    await engine.dispose()
+    logger.info("Shutting down %s...", settings.APP_NAME)
+
+
+app = FastAPI(
+    title="PathZeo Learning API",
+    version="1.0.0",
+    lifespan=lifespan,
+    docs_url="/docs" if settings.APP_ENV != "production" else None,
+    redoc_url="/redoc" if settings.APP_ENV != "production" else None,
+)
+
+# Production Security Headers Middleware (OWASP Secure Headers, Clickjacking, MIME sniffing, XSS protection)
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    # Enforce basic API rate limiting across general endpoints
+    client_ip = request.client.host if request.client else "unknown"
+    if request.url.path.startswith(settings.API_V1_PREFIX):
+        limiter.check_rate_limit(f"global:{client_ip}", max_requests=300, window_seconds=60)
+
+    response: Response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if settings.COOKIE_SECURE:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains; preload"
+    return response
+
+
+# Strict CORS Middleware configuration
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins_list,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-Requested-With"],
+)
+
+app.include_router(api_router, prefix=settings.API_V1_PREFIX)
+
+FRONTEND_DIR = PROJECT_ROOT / "frontend"
+if FRONTEND_DIR.exists():
+    for sub in ("css", "js", "assets", "pages"):
+        sub_dir = FRONTEND_DIR / sub
+        if sub_dir.exists():
+            app.mount(f"/{sub}", StaticFiles(directory=str(sub_dir)), name=sub)
+
+    @app.get("/", include_in_schema=False)
+    async def serve_index():
+        return FileResponse(FRONTEND_DIR / "index.html")

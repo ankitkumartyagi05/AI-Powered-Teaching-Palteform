@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Add Lecture — PathZeo Learning</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg" />
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <link rel="stylesheet" href="../css/pages.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside id="app-sidebar"></aside>
+    <div class="app-main">
+      <header id="app-topbar"></header>
+      <main class="app-content">
+        <div id="add-video-alert" class="alert hidden"></div>
+
+        <div class="dashboard-grid" style="margin-top:0;">
+          <section class="card">
+            <h3>Import YouTube Lecture</h3>
+            <p class="text-secondary">Paste a single YouTube lecture URL to extract transcript, topics, and 1-hour focus segments.</p>
+            <form id="yt-single-form">
+              <div class="form-group">
+                <label class="form-label" for="yt-url">YouTube Video URL</label>
+                <input id="yt-url" class="form-control" type="url" required placeholder="https://www.youtube.com/watch?v=..." />
+              </div>
+              <button type="submit" class="btn btn-primary" id="yt-single-btn">Import &amp; Process</button>
+            </form>
+
+            <hr style="border:0; border-top:1px solid var(--border-color); margin:1.5rem 0;" />
+
+            <h3>Import YouTube Playlist</h3>
+            <form id="yt-playlist-form">
+              <div class="form-group">
+                <label class="form-label" for="yt-pl-url">Playlist URL</label>
+                <input id="yt-pl-url" class="form-control" type="url" required placeholder="https://www.youtube.com/playlist?list=..." />
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
+                <div class="form-group">
+                  <label class="form-label" for="yt-pl-max">Max Videos (optional)</label>
+                  <input id="yt-pl-max" class="form-control" type="number" min="1" max="50" placeholder="10" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="yt-pl-prefix">Course Prefix (optional)</label>
+                  <input id="yt-pl-prefix" class="form-control" type="text" placeholder="CS101" />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-secondary" id="yt-pl-btn">Import Playlist</button>
+            </form>
+          </section>
+
+          <section class="card">
+            <h3>Upload Lecture Video</h3>
+            <p class="text-secondary">Upload MP4, WebM, MOV, or MKV directly for private study.</p>
+            <form id="upload-form">
+              <div class="form-group">
+                <label class="form-label" for="upload-file">Select Video File</label>
+                <input id="upload-file" class="form-control" type="file" accept="video/*" required />
+              </div>
+              <div class="form-group" style="display:flex; gap:0.5rem; align-items:flex-start;">
+                <input id="upload-consent" type="checkbox" required style="margin-top:0.25rem;" />
+                <label for="upload-consent" class="text-secondary" style="font-size:0.85rem;">
+                  I confirm I have rights to study this lecture and consent to temporary storage for AI processing.
+                </label>
+              </div>
+              <button type="submit" class="btn btn-primary" id="upload-btn">Upload &amp; Process</button>
+            </form>
+
+            <div id="job-progress-box" class="mt-4 hidden">
+              <div style="display:flex; justify-content:space-between; font-size:0.85rem; margin-bottom:0.35rem;">
+                <span id="job-stage-label">Queued...</span>
+                <span id="job-percent-label">0%</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" id="job-progress-fill" style="width:0%;"></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="../js/pages/add-video.js"></script>
+</body>
+</html>
+

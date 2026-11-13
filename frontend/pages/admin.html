@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Console — PathZeo Learning</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg" />
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <link rel="stylesheet" href="../css/pages.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside id="app-sidebar"></aside>
+    <div class="app-main">
+      <header id="app-topbar"></header>
+      <main class="app-content">
+        <div class="stats-grid mb-4">
+          <div class="card"><div class="text-muted">Total Users</div><div class="metric-value" id="adm-users">0</div></div>
+          <div class="card"><div class="text-muted">Lectures</div><div class="metric-value" id="adm-videos">0</div></div>
+          <div class="card"><div class="text-muted">Reviews</div><div class="metric-value" id="adm-reviews">0</div></div>
+          <div class="card"><div class="text-muted">Open Feedback</div><div class="metric-value" id="adm-feedback">0</div></div>
+        </div>
+
+        <div class="card">
+          <div class="workspace-tabs" id="admin-tabs">
+            <button type="button" class="tab-btn active" data-tab="users">Users</button>
+            <button type="button" class="tab-btn" data-tab="feedback">Feedback</button>
+            <button type="button" class="tab-btn" data-tab="reviews">Reviews</button>
+            <button type="button" class="tab-btn" data-tab="messages">Support Messages</button>
+            <button type="button" class="tab-btn" data-tab="videos">All Lectures</button>
+          </div>
+          <div id="admin-tab-body" class="table-wrap">Loading...</div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="../js/pages/admin.js"></script>
+</body>
+</html>
+

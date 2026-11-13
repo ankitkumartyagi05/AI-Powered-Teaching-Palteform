@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reviews &amp; Support — PathZeo Learning</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg" />
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <link rel="stylesheet" href="../css/pages.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside id="app-sidebar"></aside>
+    <div class="app-main">
+      <header id="app-topbar"></header>
+      <main class="app-content">
+        <div class="dashboard-grid" style="margin-top:0;">
+          <section class="card">
+            <h3>Your Review</h3>
+            <p class="text-secondary">Share your honest PathZeo Learning experience.</p>
+            <form id="review-form">
+              <div class="form-group">
+                <label class="form-label" for="rev-rating">Rating</label>
+                <select id="rev-rating" class="form-control" required>
+                  <option value="5">★★★★★ (5 - Excellent)</option>
+                  <option value="4">★★★★☆ (4 - Great)</option>
+                  <option value="3">★★★☆☆ (3 - Good)</option>
+                  <option value="2">★★☆☆☆ (2 - Fair)</option>
+                  <option value="1">★☆☆☆☆ (1 - Needs Work)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="rev-title">Headline</label>
+                <input id="rev-title" class="form-control" type="text" required maxlength="160" placeholder="Helped me finish 3-hour lectures" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="rev-role">Role / Institution (optional)</label>
+                <input id="rev-role" class="form-control" type="text" maxlength="160" placeholder="B.Tech CS Student" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="rev-comment">Review</label>
+                <textarea id="rev-comment" class="form-control" rows="4" required placeholder="What worked best for you?"></textarea>
+              </div>
+              <div style="display:flex; gap:0.5rem;">
+                <button type="submit" class="btn btn-primary" id="rev-save-btn">Publish Review</button>
+                <button type="button" class="btn btn-danger hidden" id="rev-delete-btn">Delete Review</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="card">
+            <h3>Direct Support Message</h3>
+            <p class="text-secondary">Message the PathZeo Learning admin team directly.</p>
+            <form id="support-msg-form">
+              <div class="form-group">
+                <label class="form-label" for="msg-subject">Subject</label>
+                <input id="msg-subject" class="form-control" type="text" required maxlength="200" placeholder="Question about my lecture" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="msg-body">Message</label>
+                <textarea id="msg-body" class="form-control" rows="4" required placeholder="Describe how we can help..."></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary">Send to Support</button>
+            </form>
+
+            <h4 class="mt-4">Your Message History</h4>
+            <div id="my-messages-list" class="mt-2"><p class="text-muted">Loading messages...</p></div>
+          </section>
+        </div>
+
+        <section class="card mt-4">
+          <div class="card-header">
+            <h3>All Student Reviews</h3>
+            <input id="rev-search" class="form-control" style="max-width:260px;" type="search" placeholder="Search reviews..." />
+          </div>
+          <div id="all-reviews-list" class="reviews-grid"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="../js/pages/community.js"></script>
+</body>
+</html>
+

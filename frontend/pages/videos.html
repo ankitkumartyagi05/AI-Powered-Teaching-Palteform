@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Lectures — PathZeo Learning</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg" />
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <link rel="stylesheet" href="../css/pages.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside id="app-sidebar"></aside>
+    <div class="app-main">
+      <header id="app-topbar"></header>
+      <main class="app-content">
+        <div class="card mb-3" style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
+          <input id="video-search" class="form-control" style="max-width:340px;" type="search" placeholder="Search lectures by title..." />
+          <a href="./add-video.html" class="btn btn-primary">+ Import Lecture</a>
+        </div>
+        <div id="videos-grid" class="video-grid">
+          <div class="card text-muted">Loading lectures...</div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="../js/pages/videos.js"></script>
+</body>
+</html>
+

@@ -1,0 +1,83 @@
+from functools import lru_cache
+from pathlib import Path
+from typing import List
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import model_validator
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = BACKEND_DIR.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(BACKEND_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    APP_ENV: str = "development"
+    APP_NAME: str = "PathZeo Learning"
+    API_V1_PREFIX: str = "/api/v1"
+    LOG_LEVEL: str = "INFO"
+
+    SECRET_KEY: str = "dev-secret-change-me-in-production-32chars"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 14
+    ALLOWED_ORIGINS: str = "http://localhost:8000,http://127.0.0.1:8000"
+
+    DATABASE_URL: str = f"sqlite+aiosqlite:///{(BACKEND_DIR / 'vidyora.db').as_posix()}"
+    REDIS_URL: str = "redis://localhost:6379/0"
+    CELERY_QUEUE: str = "vidyora"
+    MAX_TASK_RETRIES: int = 3
+
+    STORAGE_BACKEND: str = "local"
+    STORAGE_ENDPOINT: str = ""
+    STORAGE_BUCKET: str = "vidyora"
+    STORAGE_ACCESS_KEY: str = ""
+    STORAGE_SECRET_KEY: str = ""
+    LOCAL_STORAGE_DIR: str = str(PROJECT_ROOT / "storage")
+
+    AI_PROVIDER: str = "gemini"
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    TRANSCRIPTION_PROVIDER: str = "auto"
+
+    MAX_UPLOAD_BYTES: int = 524288000
+    MAX_VIDEO_DURATION_SECONDS: int = 18000
+    ALLOWED_VIDEO_MIME_TYPES: str = "video/mp4,video/webm,video/quicktime,video/x-matroska"
+    FFMPEG_PATH: str = "ffmpeg"
+
+    # Security configuration
+    COOKIE_SECURE: bool = False
+    COOKIE_SAMESITE: str = "lax"
+
+    @model_validator(mode="after")
+    def validate_production_security(self) -> "Settings":
+        # Enforce secure secrets in production
+        if self.APP_ENV.lower() in ("production", "prod"):
+            if "change-me" in self.SECRET_KEY or len(self.SECRET_KEY) < 32:
+                raise ValueError("Production SECRET_KEY must be a cryptographically random string of at least 32 characters.")
+            if self.ALLOWED_ORIGINS.strip() == "*":
+                raise ValueError("CORS wildcard '*' is prohibited in production. Explicit origins are required.")
+            self.COOKIE_SECURE = True
+        return self
+
+    @property
+    def cors_origins_list(self) -> List[str]:
+        raw = (self.ALLOWED_ORIGINS or "").strip()
+        if not raw or raw == "*":
+            return ["*"] if self.APP_ENV != "production" else []
+        return [o.strip() for o in raw.split(",") if o.strip()]
+
+    @property
+    def storage_root_path(self) -> Path:
+        p = Path(self.LOCAL_STORAGE_DIR)
+        if not p.is_absolute():
+            p = (BACKEND_DIR / p).resolve()
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

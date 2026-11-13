@@ -11,23 +11,49 @@ logger = logging.getLogger(__name__)
 RESEND_API_URL = "https://api.resend.com/emails"
 
 
-def build_password_reset_html(
-    display_name: Optional[str],
-    reset_token: str,
-    reset_url: str,
+def build_email_template(
+    title: str,
+    headline: str,
+    greeting_name: str,
+    lead_paragraph: str,
+    otp_code: str,
+    otp_label: str,
+    action_button_url: Optional[str] = None,
+    action_button_label: Optional[str] = None,
+    footer_note: Optional[str] = None,
 ) -> str:
-    escaped_name = html.escape(display_name or "Learner")
-    escaped_token = html.escape(reset_token)
-    escaped_url = html.escape(reset_url)
+    escaped_title = html.escape(title)
+    escaped_headline = html.escape(headline)
+    escaped_name = html.escape(greeting_name or "Learner")
+    escaped_lead = html.escape(lead_paragraph)
+    escaped_otp = html.escape(otp_code)
+    escaped_label = html.escape(otp_label)
+
+    button_html = ""
+    if action_button_url and action_button_label:
+        button_html = f"""
+          <tr>
+            <td align="center" style="padding-bottom:28px;">
+              <a href="{html.escape(action_button_url)}" style="display:inline-block; background-color:#0284c7; color:#ffffff; font-size:15px; font-weight:600; text-decoration:none; padding:12px 28px; border-radius:8px; box-shadow:0 4px 12px rgba(2,132,199,0.3);">
+                {html.escape(action_button_label)} &rarr;
+              </a>
+            </td>
+          </tr>
+        """
+
+    footer_text = footer_note or "This single-use code is valid for 15 minutes."
 
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Reset Your Password — PathZeo Learning</title>
+  <title>{escaped_title} — PathZeo Learning</title>
 </head>
 <body style="margin:0; padding:0; background-color:#0f172a; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:#e2e8f0;">
+  <div style="display:none;font-size:1px;color:#0f172a;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;">
+    Your PathZeo verification code is {escaped_otp}. {escaped_headline}
+  </div>
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#0f172a; padding:40px 16px;">
     <tr>
       <td align="center">
@@ -46,36 +72,33 @@ def build_password_reset_html(
             <td style="color:#f1f5f9; font-size:16px; line-height:24px;">
               <p style="margin:0 0 16px;">Hello <strong>{escaped_name}</strong>,</p>
               <p style="margin:0 0 20px; color:#cbd5e1;">
-                We received a request to reset the password for your PathZeo Learning account. Use the recovery token below or click the button to reset your password.
+                {escaped_lead}
               </p>
             </td>
           </tr>
           <tr>
             <td align="center" style="padding:16px 0 24px;">
-              <div style="background-color:#0f172a; border:2px dashed #0284c7; border-radius:12px; padding:18px 24px; text-align:center;">
+              <div style="background-color:#0f172a; border:2px dashed #0284c7; border-radius:12px; padding:20px 24px; text-align:center;">
                 <div style="font-size:12px; color:#94a3b8; text-transform:uppercase; letter-spacing:1.5px; margin-bottom:8px;">
-                  Your Recovery Token / OTP
+                  {escaped_label}
                 </div>
-                <div style="font-family:'Courier New', Courier, monospace; font-size:20px; font-weight:700; color:#38bdf8; word-break:break-all; letter-spacing:1px;">
-                  {escaped_token}
+                <div style="font-family:'Courier New', Courier, monospace; font-size:32px; font-weight:800; color:#38bdf8; letter-spacing:8px; user-select:all; -webkit-user-select:all; margin:8px 0;">
+                  {escaped_otp}
+                </div>
+                <div style="font-size:12px; color:#64748b; margin-top:8px;">
+                  Double-click or tap the code to select and copy
                 </div>
               </div>
             </td>
           </tr>
-          <tr>
-            <td align="center" style="padding-bottom:28px;">
-              <a href="{escaped_url}" style="display:inline-block; background-color:#0284c7; color:#ffffff; font-size:15px; font-weight:600; text-decoration:none; padding:12px 28px; border-radius:8px; box-shadow:0 4px 12px rgba(2,132,199,0.3);">
-                Reset Password Now &rarr;
-              </a>
-            </td>
-          </tr>
+          {button_html}
           <tr>
             <td style="border-top:1px solid #334155; padding-top:20px; font-size:13px; line-height:20px; color:#94a3b8;">
               <p style="margin:0 0 8px;">
-                &bull; This single-use recovery token is valid for <strong>15 minutes</strong>.
+                &bull; {footer_text}
               </p>
               <p style="margin:0 0 8px;">
-                &bull; If you did not request this password reset, please ignore this email. Your account remains secure.
+                &bull; If you did not request this, please ignore this email. Your account remains secure.
               </p>
               <p style="margin:0; font-size:11px; color:#64748b;">
                 PathZeo Learning Security Team &bull; Do not reply to this email
@@ -90,32 +113,29 @@ def build_password_reset_html(
 </html>"""
 
 
-async def send_password_reset_email(
+async def send_resend_email(
     to_email: str,
-    reset_token: str,
-    display_name: Optional[str] = None,
+    subject: str,
+    html_content: str,
+    plain_text: str,
 ) -> bool:
-    """Sends a password recovery email containing the token/OTP via Resend API."""
+    """Dispatches transactional email via Resend API using the Resend_Email environment variable."""
     settings = get_settings()
-    api_key = settings.effective_resend_api_key
+    api_key = settings.Resend_Email
 
-    if not api_key:
+    if not api_key or not api_key.strip():
         logger.warning(
-            "Resend API key not configured in .env (Resend_Email / RESEND_API_KEY). "
-            "Password reset email skipped for %s.",
+            "Resend API key is not configured in .env (Resend_Email). Email delivery skipped for %s.",
             to_email,
         )
         return False
 
-    frontend_base = settings.FRONTEND_URL.rstrip("/")
-    reset_url = f"{frontend_base}/pages/forgot-password.html?token={reset_token}"
-    html_content = build_password_reset_html(display_name, reset_token, reset_url)
-
     payload = {
         "from": settings.RESEND_FROM,
         "to": [to_email],
-        "subject": "PathZeo Learning — Password Recovery Token",
+        "subject": subject,
         "html": html_content,
+        "text": plain_text,
     }
 
     try:
@@ -123,7 +143,7 @@ async def send_password_reset_email(
             resp = await client.post(
                 RESEND_API_URL,
                 headers={
-                    "Authorization": f"Bearer {api_key}",
+                    "Authorization": f"Bearer {api_key.strip()}",
                     "Content-Type": "application/json",
                 },
                 json=payload,
@@ -132,17 +152,125 @@ async def send_password_reset_email(
         if resp.status_code in (200, 201):
             res_data = resp.json()
             email_id = res_data.get("id", "unknown")
-            logger.info("Successfully sent password reset email via Resend to %s (id=%s)", to_email, email_id)
+            logger.info("Successfully dispatched email via Resend to %s (id=%s)", to_email, email_id)
             return True
+        elif resp.status_code == 403:
+            logger.warning(
+                "Resend sandbox domain restriction: cannot deliver to %s without verified domain. "
+                "Add your domain in resend.com/domains for multi-recipient production delivery.",
+                to_email,
+            )
+            return False
         else:
             logger.error(
-                "Failed to send email via Resend to %s. Status=%s Response=%s",
+                "Resend API error for %s. Status=%s Response=%s",
                 to_email,
                 resp.status_code,
                 resp.text,
             )
             return False
     except Exception as exc:
-        logger.exception("Unexpected error while sending email via Resend to %s: %s", to_email, exc)
+        logger.exception("Unexpected network error while contacting Resend API for %s: %s", to_email, exc)
         return False
 
+
+async def send_password_reset_otp_email(
+    to_email: str,
+    otp_code: str,
+    display_name: Optional[str] = None,
+) -> bool:
+    """Sends 6-digit password recovery OTP email via Resend API."""
+    settings = get_settings()
+    frontend_base = settings.FRONTEND_URL.rstrip("/")
+    reset_url = f"{frontend_base}/pages/forgot-password.html?token={otp_code}"
+
+    html_content = build_email_template(
+        title="Reset Password",
+        headline="Password Recovery Request",
+        greeting_name=display_name or "Learner",
+        lead_paragraph="We received a request to reset your password. Use the 6-digit recovery OTP below or click the auto-fill button to complete password reset.",
+        otp_code=otp_code,
+        otp_label="Your 6-Digit Password Reset OTP",
+        action_button_url=reset_url,
+        action_button_label="Auto-Fill & Reset Password",
+        footer_note=f"This recovery code expires in {settings.OTP_EXPIRE_MINUTES} minutes.",
+    )
+
+    plain_text = (
+        f"PathZeo Learning - Password Reset\n\n"
+        f"Hello {display_name or 'Learner'},\n\n"
+        f"Your 6-Digit Password Reset OTP is: {otp_code}\n\n"
+        f"Reset your password here:\n{reset_url}\n\n"
+        f"• This OTP expires in {settings.OTP_EXPIRE_MINUTES} minutes.\n"
+        f"• If you did not request this, please ignore this email.\n\n"
+        f"— PathZeo Learning Security Team"
+    )
+
+    subject = f"{otp_code} is your PathZeo password reset code"
+    return await send_resend_email(to_email, subject, html_content, plain_text)
+
+
+async def send_registration_otp_email(
+    to_email: str,
+    otp_code: str,
+    display_name: Optional[str] = None,
+) -> bool:
+    """Sends 6-digit account registration confirmation OTP email via Resend API."""
+    settings = get_settings()
+
+    html_content = build_email_template(
+        title="Welcome to PathZeo Learning",
+        headline="Confirm Your Account Registration",
+        greeting_name=display_name or "Learner",
+        lead_paragraph="Welcome to PathZeo Learning! Please use the 6-digit verification OTP below to confirm and activate your new learning account.",
+        otp_code=otp_code,
+        otp_label="Your 6-Digit Registration OTP",
+        action_button_url=f"{settings.FRONTEND_URL.rstrip('/')}/pages/login.html",
+        action_button_label="Go to Sign In",
+        footer_note=f"This verification code expires in {settings.OTP_EXPIRE_MINUTES} minutes.",
+    )
+
+    plain_text = (
+        f"Welcome to PathZeo Learning!\n\n"
+        f"Hello {display_name or 'Learner'},\n\n"
+        f"Your 6-Digit Registration Verification OTP is: {otp_code}\n\n"
+        f"• This code expires in {settings.OTP_EXPIRE_MINUTES} minutes.\n"
+        f"• Enter this code to verify your account.\n\n"
+        f"— PathZeo Learning Team"
+    )
+
+    subject = f"{otp_code} is your PathZeo account verification code"
+    return await send_resend_email(to_email, subject, html_content, plain_text)
+
+
+async def send_email_change_otp_email(
+    to_email: str,
+    otp_code: str,
+    display_name: Optional[str] = None,
+) -> bool:
+    """Sends 6-digit email change confirmation OTP email to new address via Resend API."""
+    settings = get_settings()
+
+    html_content = build_email_template(
+        title="Verify Email Address Change",
+        headline="Email Change Verification",
+        greeting_name=display_name or "Learner",
+        lead_paragraph="We received a request to change your PathZeo Learning account email to this address. Use the 6-digit confirmation code below to complete the update.",
+        otp_code=otp_code,
+        otp_label="Your 6-Digit Confirmation OTP",
+        action_button_url=f"{settings.FRONTEND_URL.rstrip('/')}/pages/login.html",
+        action_button_label="Return to Sign In",
+        footer_note=f"This confirmation code expires in {settings.OTP_EXPIRE_MINUTES} minutes.",
+    )
+
+    plain_text = (
+        f"PathZeo Learning - Email Address Change\n\n"
+        f"Hello {display_name or 'Learner'},\n\n"
+        f"Your 6-Digit Email Change OTP is: {otp_code}\n\n"
+        f"• This code expires in {settings.OTP_EXPIRE_MINUTES} minutes.\n"
+        f"• Enter this code in your settings to confirm your new email.\n\n"
+        f"— PathZeo Learning Security Team"
+    )
+
+    subject = f"{otp_code} is your PathZeo email change code"
+    return await send_resend_email(to_email, subject, html_content, plain_text)

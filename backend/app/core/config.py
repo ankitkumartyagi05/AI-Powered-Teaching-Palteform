@@ -57,11 +57,12 @@ class Settings(BaseSettings):
     SSL_KEYFILE: Optional[str] = None
     SSL_CERTFILE: Optional[str] = None
 
-    # Resend Email Integration
-    RESEND_API_KEY: Optional[str] = None
+    # Resend Email Integration (exact variable name: Resend_Email)
     Resend_Email: Optional[str] = None
     RESEND_FROM: str = "PathZeo Learning <onboarding@resend.dev>"
     FRONTEND_URL: str = "http://localhost:8000"
+    OTP_EXPIRE_MINUTES: int = 15
+    OTP_COOLDOWN_SECONDS: int = 60
 
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
@@ -80,11 +81,6 @@ class Settings(BaseSettings):
         if not raw or raw == "*":
             return ["*"] if self.APP_ENV != "production" else []
         return [o.strip() for o in raw.split(",") if o.strip()]
-
-    @property
-    def effective_resend_api_key(self) -> Optional[str]:
-        val = self.RESEND_API_KEY or self.Resend_Email
-        return val.strip() if val else None
 
     @property
     def storage_root_path(self) -> Path:

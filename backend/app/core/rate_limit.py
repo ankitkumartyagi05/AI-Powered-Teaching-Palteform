@@ -33,6 +33,24 @@ class InMemoryRateLimiter:
         timestamps.append(now)
         self._history[key] = timestamps
 
+    def check_resend_cooldown(
+        self,
+        identifier: str,
+        cooldown_seconds: int = 60,
+        error_message: str = "Please wait before requesting another OTP.",
+    ) -> None:
+        now = time.time()
+        cooldown_key = f"cooldown:{identifier}"
+        lock_until = self._lockouts.get(cooldown_key, 0)
+        if now < lock_until:
+            wait_remaining = int(lock_until - now) + 1
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"{error_message} You can request another OTP in {wait_remaining} seconds.",
+                headers={"Retry-After": str(wait_remaining)},
+            )
+        self._lockouts[cooldown_key] = now + cooldown_seconds
+
     def check_login_lockout(
         self,
         identifier: str,

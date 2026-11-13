@@ -134,7 +134,10 @@ if (forgotForm || resetForm) {
           "success"
         );
       } else {
-        showAlert(res?.message || "Recovery instructions generated.", "success");
+        showAlert(
+          res?.message || "Recovery instructions sent. Please check your Inbox and Spam / Junk folder.",
+          "success"
+        );
       }
     } catch (err) {
       showAlert(err.message || "Unable to request recovery token.");

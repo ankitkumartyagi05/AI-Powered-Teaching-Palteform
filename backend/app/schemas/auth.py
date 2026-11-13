@@ -48,7 +48,16 @@ class RequestEmailChange(BaseModel):
 
 
 class ConfirmEmailChange(BaseModel):
-    token: str = Field(min_length=8)
+    token: str = Field(min_length=6, max_length=128)
+
+
+class VerifyRegistrationOtpRequest(BaseModel):
+    email: EmailStr
+    otp: str = Field(min_length=6, max_length=128)
+
+
+class ResendOtpRequest(BaseModel):
+    email: EmailStr
 
 
 class TotpSetupResponse(BaseModel):

@@ -1,9 +1,10 @@
 import logging
 import secrets
+import time
 from datetime import date, datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 from fastapi import BackgroundTasks, HTTPException, Response, status
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,7 +22,11 @@ from app.core.security import (
 )
 from app.models import EmailChangeRequest, PasswordResetToken, RefreshToken, User, Video
 from app.schemas.auth import TokenResponse, UserResponse
-from app.services.email_service import send_password_reset_email
+from app.services.email_service import (
+    send_email_change_otp_email,
+    send_password_reset_otp_email,
+    send_registration_otp_email,
+)
 
 MIN_DOB = date(1962, 1, 1)
 HTTP_422_UNPROCESSABLE_CONTENT = getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422)
@@ -154,12 +159,42 @@ async def issue_tokens(
     return TokenResponse(access_token=access, refresh_token=raw_refresh, user=user_to_response(user))
 
 
+def generate_recovery_otp() -> str:
+    """Generate a clean 6-digit cryptographically secure numeric OTP for fast copying and instant verification."""
+    return f"{secrets.randbelow(900000) + 100000}"
+
+
+_registration_otps: Dict[str, Tuple[str, float]] = {}
+
+
+def store_registration_otp(email: str, otp: str, expire_minutes: int = 15) -> None:
+    now = time.time()
+    _registration_otps[email.strip().lower()] = (hash_token(otp.strip()), now + (expire_minutes * 60))
+
+
+def verify_registration_otp_code(email: str, otp: str) -> bool:
+    now = time.time()
+    stored = _registration_otps.get(email.strip().lower())
+    if not stored:
+        return False
+    expected_hash, expires_at = stored
+    if now > expires_at:
+        _registration_otps.pop(email.strip().lower(), None)
+        return False
+    if expected_hash == hash_token(otp.strip()):
+        _registration_otps.pop(email.strip().lower(), None)
+        return True
+    return False
+
+
 async def register_user(
     db: AsyncSession,
     data,
     ip_address: str = "unknown",
     response: Optional[Response] = None,
+    background_tasks: Optional[BackgroundTasks] = None,
 ) -> TokenResponse:
+    settings = get_settings()
     email = data.email.strip().lower()
     limiter.check_rate_limit(f"reg:{ip_address}", max_requests=10, window_seconds=3600)
 
@@ -183,6 +218,16 @@ async def register_user(
     )
     db.add(user)
     await db.flush()
+
+    # Generate and store registration confirmation OTP
+    reg_otp = generate_recovery_otp()
+    store_registration_otp(email, reg_otp, expire_minutes=settings.OTP_EXPIRE_MINUTES)
+
+    # Dispatch real registration verification email via Resend
+    if background_tasks:
+        background_tasks.add_task(send_registration_otp_email, user.email, reg_otp, user.display_name)
+    else:
+        await send_registration_otp_email(user.email, reg_otp, user.display_name)
 
     log_security_event("AUTH_REGISTER_SUCCESS", "register", "created", user_id=user.id, email=email, ip_address=ip_address)
     return await issue_tokens(db, user, response=response)
@@ -334,29 +379,36 @@ async def create_password_reset(
     ip_address: str = "unknown",
     background_tasks: Optional[BackgroundTasks] = None,
 ) -> dict:
-    # Rate limit password recovery to prevent spamming
-    limiter.check_rate_limit(f"pwreset:ip:{ip_address}", max_requests=5, window_seconds=900)
-    limiter.check_rate_limit(f"pwreset:email:{email.lower()}", max_requests=3, window_seconds=900)
+    settings = get_settings()
+    norm_email = email.strip().lower()
 
-    user = (await db.execute(select(User).where(User.email == email.strip().lower()))).scalar_one_or_none()
+    # Rate limit and resend cooldown to prevent spamming
+    limiter.check_rate_limit(f"pwreset:ip:{ip_address}", max_requests=5, window_seconds=900)
+    limiter.check_rate_limit(f"pwreset:email:{norm_email}", max_requests=3, window_seconds=900)
+    limiter.check_resend_cooldown(f"pwreset:{norm_email}", cooldown_seconds=settings.OTP_COOLDOWN_SECONDS)
+
+    user = (await db.execute(select(User).where(User.email == norm_email))).scalar_one_or_none()
 
     # Prevent email enumeration: Always respond with identical message and timing
-    generic_msg = "If an active account matches this email, secure recovery instructions have been sent."
+    generic_msg = (
+        "If an active account matches this email, secure recovery instructions have been sent. "
+        "(Please check your Spam / Junk folder if not seen in Inbox)."
+    )
 
     if user and user.is_active:
-        raw_token = generate_opaque_token()
-        expires = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=15)
+        raw_token = generate_recovery_otp()
+        expires = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=settings.OTP_EXPIRE_MINUTES)
         # Store only cryptographic SHA-256 hash
         db.add(PasswordResetToken(user_id=user.id, token_hash=hash_token(raw_token), expires_at=expires))
         await db.commit()
         log_security_event("AUTH_RESET_REQUESTED", "forgot_password", "token_created", user_id=user.id, ip_address=ip_address)
-        logger.info("[DEV_PASSWORD_RESET] Generated recovery token for %s: %s", user.email, raw_token)
+        logger.info("[DEV_PASSWORD_RESET] Generated recovery OTP for %s: %s", user.email, raw_token)
 
         # Dispatch real password reset email via Resend
         if background_tasks:
-            background_tasks.add_task(send_password_reset_email, user.email, raw_token, user.display_name)
+            background_tasks.add_task(send_password_reset_otp_email, user.email, raw_token, user.display_name)
         else:
-            await send_password_reset_email(user.email, raw_token, user.display_name)
+            await send_password_reset_otp_email(user.email, raw_token, user.display_name)
 
     return {"message": generic_msg}
 
@@ -395,8 +447,10 @@ async def initiate_email_change(
     current_password: str,
     new_email: str,
     ip_address: str = "unknown",
+    background_tasks: Optional[BackgroundTasks] = None,
 ) -> dict:
-    """Enforces re-authentication before email change and validates uniqueness."""
+    """Enforces re-authentication before email change, validates uniqueness, and sends OTP via Resend."""
+    settings = get_settings()
     limiter.check_rate_limit(f"emailchange:{user.id}", max_requests=3, window_seconds=1800)
 
     if not verify_password(current_password, user.password_hash):
@@ -408,13 +462,64 @@ async def initiate_email_change(
     if existing:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="New email address is already registered.")
 
-    raw_token = generate_opaque_token()
-    expires = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=1)
+    limiter.check_resend_cooldown(f"emailchange:{user.id}", cooldown_seconds=settings.OTP_COOLDOWN_SECONDS)
+
+    raw_token = generate_recovery_otp()
+    expires = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=settings.OTP_EXPIRE_MINUTES)
     db.add(EmailChangeRequest(user_id=user.id, new_email=clean_new, token_hash=hash_token(raw_token), expires_at=expires))
     await db.commit()
 
+    if background_tasks:
+        background_tasks.add_task(send_email_change_otp_email, clean_new, raw_token, user.display_name)
+    else:
+        await send_email_change_otp_email(clean_new, raw_token, user.display_name)
+
     log_security_event("AUTH_EMAIL_CHANGE_INIT", "email_change", "initiated", user_id=user.id, details={"new_email": clean_new})
     return {"message": "Verification token sent to new email address."}
+
+
+async def verify_registration_account(db: AsyncSession, email: str, otp: str, ip_address: str = "unknown") -> dict:
+    """Verifies registration OTP for user account activation."""
+    limiter.check_rate_limit(f"reg_verify:{ip_address}", max_requests=10, window_seconds=300)
+    norm_email = email.strip().lower()
+    user = (await db.execute(select(User).where(User.email == norm_email))).scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User account not found.")
+
+    if not verify_registration_otp_code(norm_email, otp):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired verification OTP.")
+
+    log_security_event("AUTH_EMAIL_VERIFIED", "register_verify", "verified", user_id=user.id, email=norm_email, ip_address=ip_address)
+    return {"message": "Account email verified successfully."}
+
+
+async def resend_registration_otp(
+    db: AsyncSession,
+    email: str,
+    ip_address: str = "unknown",
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> dict:
+    """Resends registration verification OTP subject to cooldown and rate limits."""
+    settings = get_settings()
+    norm_email = email.strip().lower()
+    limiter.check_rate_limit(f"reg_resend_ip:{ip_address}", max_requests=5, window_seconds=900)
+    limiter.check_rate_limit(f"reg_resend_email:{norm_email}", max_requests=3, window_seconds=900)
+    limiter.check_resend_cooldown(f"reg:{norm_email}", cooldown_seconds=settings.OTP_COOLDOWN_SECONDS)
+
+    user = (await db.execute(select(User).where(User.email == norm_email))).scalar_one_or_none()
+    if not user:
+        return {"message": "If an account matches this email, a fresh verification OTP has been sent."}
+
+    reg_otp = generate_recovery_otp()
+    store_registration_otp(norm_email, reg_otp, expire_minutes=settings.OTP_EXPIRE_MINUTES)
+
+    if background_tasks:
+        background_tasks.add_task(send_registration_otp_email, user.email, reg_otp, user.display_name)
+    else:
+        await send_registration_otp_email(user.email, reg_otp, user.display_name)
+
+    log_security_event("AUTH_REG_OTP_RESENT", "register_resend", "dispatched", user_id=user.id, email=norm_email, ip_address=ip_address)
+    return {"message": "If an account matches this email, a fresh verification OTP has been sent."}
 
 
 async def confirm_email_change(db: AsyncSession, token: str, ip_address: str = "unknown") -> dict:

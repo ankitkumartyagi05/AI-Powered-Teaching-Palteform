@@ -36,11 +36,13 @@ from app.schemas.auth import (
     RefreshRequest,
     RegisterRequest,
     RequestEmailChange,
+    ResendOtpRequest,
     ResetPasswordRequest,
     TokenResponse,
     TotpSetupResponse,
     TotpVerifyRequest,
     UserResponse,
+    VerifyRegistrationOtpRequest,
 )
 from app.services.auth_service import (
     clear_secure_auth_cookies,
@@ -53,10 +55,12 @@ from app.services.auth_service import (
     login_user,
     refresh_session,
     register_user,
+    resend_registration_otp,
     revoke_user_sessions,
     save_avatar_bytes,
     user_to_response,
     validate_dob_and_guardian,
+    verify_registration_account,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -67,11 +71,33 @@ async def register(
     payload: RegisterRequest,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
     ip = extract_client_ip(request)
-    tokens = await register_user(db, payload, ip_address=ip, response=response)
+    tokens = await register_user(db, payload, ip_address=ip, response=response, background_tasks=background_tasks)
     return tokens
+
+
+@router.post("/register/verify-otp")
+async def verify_registration(
+    payload: VerifyRegistrationOtpRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    ip = extract_client_ip(request)
+    return await verify_registration_account(db, payload.email, payload.otp, ip_address=ip)
+
+
+@router.post("/register/resend-otp")
+async def resend_registration(
+    payload: ResendOtpRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    ip = extract_client_ip(request)
+    return await resend_registration_otp(db, payload.email, ip_address=ip, background_tasks=background_tasks)
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -156,12 +182,20 @@ async def reset_password(
 async def request_email_change(
     payload: RequestEmailChange,
     request: Request,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Enforces re-authentication and initiates secure email change (Requirement 13)."""
     ip = extract_client_ip(request)
-    return await initiate_email_change(db, user, payload.current_password, payload.new_email, ip_address=ip)
+    return await initiate_email_change(
+        db,
+        user,
+        payload.current_password,
+        payload.new_email,
+        ip_address=ip,
+        background_tasks=background_tasks,
+    )
 
 
 @router.post("/email/confirm-change")

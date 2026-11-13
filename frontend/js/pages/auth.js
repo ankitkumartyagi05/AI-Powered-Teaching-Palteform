@@ -89,18 +89,33 @@ if (registerForm) {
     btn.disabled = true;
     alertEl?.classList.add("hidden");
     try {
+      const agreeTerms = document.getElementById("reg-agree-terms");
+      if (agreeTerms && !agreeTerms.checked) {
+        showAlert("You must accept the Terms & Conditions and acknowledge the Privacy Policy to proceed.");
+        btn.disabled = false;
+        return;
+      }
+
       const dob = dobWidget?.getValue() || null;
       const payload = {
         display_name: document.getElementById("reg-name").value.trim(),
         email: document.getElementById("reg-email").value.trim(),
         password: document.getElementById("reg-password").value,
+        agree_terms: true,
         ...(dob ? { date_of_birth: dob } : {}),
       };
       if (guardianCard && !guardianCard.classList.contains("hidden")) {
+        const gConsent = document.getElementById("reg-g-consent");
+        if (gConsent && !gConsent.checked) {
+          showAlert("Parent or legal guardian consent is mandatory for learners under 18 years of age.");
+          btn.disabled = false;
+          return;
+        }
         payload.guardian_name = document.getElementById("reg-g-name").value.trim() || null;
         payload.guardian_relationship = document.getElementById("reg-g-rel").value.trim() || null;
         payload.guardian_phone = document.getElementById("reg-g-phone").value.trim() || null;
         payload.guardian_email = document.getElementById("reg-g-email").value.trim() || null;
+        payload.guardian_consent_confirmed = true;
       }
       await register(payload);
       showToast("Welcome to PathZeo Learning!");

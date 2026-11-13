@@ -4,6 +4,7 @@ import { escapeHtml } from "../utils/sanitizer.js";
 import { getUserProfile } from "../auth/session.js";
 import { logout } from "../api/auth.js";
 import { initFloatingDock } from "./connection-modal.js";
+import { initCookieBanner } from "./cookie-banner.js";
 import { showToast } from "./toast.js";
 
 let focusLockActive = false;
@@ -23,6 +24,7 @@ export function setFocusLockNav(locked) {
 export function mountAppShell({ activeNav = "", pageTitle = "PathZeo Learning" } = {}) {
   initTheme();
   initFloatingDock();
+  initCookieBanner();
 
   const user = getUserProfile() || { display_name: "Learner", role: "student" };
   const isAdminUser = user.role === "admin";

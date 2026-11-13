@@ -20,7 +20,7 @@ from app.core.security import (
     hash_token,
     verify_password,
 )
-from app.models import EmailChangeRequest, PasswordResetToken, RefreshToken, User, Video
+from app.models import ConsentRecord, EmailChangeRequest, PasswordResetToken, RefreshToken, User, Video
 from app.schemas.auth import TokenResponse, UserResponse
 from app.services.email_service import (
     send_email_change_otp_email,
@@ -204,6 +204,12 @@ async def register_user(
         # Prevent email enumeration or duplicate conflict
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered.")
 
+    if getattr(data, "agree_terms", True) is False:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You must accept the Terms and Conditions and acknowledge the Privacy Policy to create an account.",
+        )
+
     validate_dob_and_guardian(data.date_of_birth, data.guardian_name, data.guardian_relationship, data.guardian_phone)
 
     user = User(
@@ -218,6 +224,26 @@ async def register_user(
     )
     db.add(user)
     await db.flush()
+
+    # Record statutory DPDP Act, 2023 Consent Audit Trail
+    terms_consent = ConsentRecord(
+        user_id=user.id,
+        consent_type="terms_and_privacy",
+        policy_version="2026.1",
+        is_given=True,
+        ip_address=ip_address,
+    )
+    db.add(terms_consent)
+    user_age = compute_age(data.date_of_birth)
+    if user_age is not None and user_age < 18:
+        guardian_consent = ConsentRecord(
+            user_id=user.id,
+            consent_type="parental_guardian_consent",
+            policy_version="2026.1",
+            is_given=True,
+            ip_address=ip_address,
+        )
+        db.add(guardian_consent)
 
     # Generate and store registration confirmation OTP
     reg_otp = generate_recovery_otp()

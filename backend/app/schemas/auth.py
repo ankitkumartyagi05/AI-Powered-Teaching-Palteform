@@ -12,6 +12,8 @@ class RegisterRequest(BaseModel):
     guardian_relationship: Optional[str] = Field(default=None, max_length=60)
     guardian_phone: Optional[str] = Field(default=None, max_length=32)
     guardian_email: Optional[EmailStr] = None
+    agree_terms: bool = Field(default=True)
+    guardian_consent_confirmed: Optional[bool] = None
 
 
 class LoginRequest(BaseModel):

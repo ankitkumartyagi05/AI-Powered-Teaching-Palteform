@@ -324,3 +324,47 @@ class PlatformMessage(Base):
     is_from_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
+
+
+class ConsentRecord(Base):
+    """DPDP Act, 2023 Consent Audit Trail.
+    Records granular, verifiable learner and guardian consent timestamps, policy version, and purpose.
+    """
+    __tablename__ = "consent_records"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    consent_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(24), nullable=False, default="2026.1")
+    is_given: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(64))
+    user_agent: Mapped[Optional[str]] = mapped_column(String(256))
+    withdrawn_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
+class GrievanceTicket(Base):
+    """DPDP Act, 2023 Statutory Grievance Redressal mechanism.
+    Tracks user data protection grievances with unique ticket numbers and resolution timeline.
+    """
+    __tablename__ = "grievance_tickets"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
+    ticket_number: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    complainant_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    complainant_email: Mapped[str] = mapped_column(String(320), nullable=False)
+    category: Mapped[str] = mapped_column(String(48), nullable=False)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="submitted")
+    resolution_notes: Mapped[Optional[str]] = mapped_column(Text)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow)
+

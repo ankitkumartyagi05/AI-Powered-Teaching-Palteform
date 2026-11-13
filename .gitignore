@@ -5,9 +5,38 @@ venv/
 .venv/
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
 node_modules/
 dist/
 build/
 *.log
 certs/
 *.pem
+
+# Databases and storage dumps
+*.db
+*.sqlite
+*.sqlite3
+storage/media/
+backend/storage/media/
+backend/storage/
+*.dump
+*.sql.gz
+
+# Python and test artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Operating System and IDEs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*~
+
+# Temporary and scratch
+scratch/
+tmp/

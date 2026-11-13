@@ -3,10 +3,12 @@ import { getTheme, toggleTheme, initTheme } from "../utils/theme.js";
 import { isAuthenticated, isAdmin } from "../auth/session.js";
 import { logout } from "../api/auth.js";
 import { initFloatingDock } from "./connection-modal.js";
+import { initCookieBanner } from "./cookie-banner.js";
 
 export function mountPublicNavbar(containerId = "site-navbar") {
   initTheme();
   initFloatingDock();
+  initCookieBanner();
   const host = document.getElementById(containerId);
   if (!host) return;
 

@@ -84,6 +84,12 @@
               <label class="form-label" for="reg-g-email">Guardian Email</label>
               <input id="reg-g-email" class="form-control" type="email" placeholder="guardian@example.com" />
             </div>
+            <div class="form-group mt-2 mb-0">
+              <label style="display:flex; align-items:flex-start; gap:0.5rem; font-size:0.85rem; cursor:pointer;">
+                <input type="checkbox" id="reg-g-consent" style="margin-top:0.2rem;" />
+                <span>As parent/guardian, I provide verifiable consent for my ward's educational use of PathZeo Learning in accordance with Section 9 of the DPDP Act, 2023.</span>
+              </label>
+            </div>
           </div>
 
           <div class="form-group mt-3">
@@ -92,6 +98,13 @@
               <input id="reg-password" class="form-control" type="password" required minlength="8" autocomplete="new-password" placeholder="Create a strong password" />
               <button type="button" class="password-toggle-btn" data-password-toggle="reg-password" aria-pressed="false" aria-label="Show password">👁 Show</button>
             </div>
+          </div>
+
+          <div class="form-group mt-3">
+            <label style="display:flex; align-items:flex-start; gap:0.5rem; font-size:0.85rem; cursor:pointer;">
+              <input type="checkbox" id="reg-agree-terms" required style="margin-top:0.2rem;" />
+              <span>I agree to the <a href="./terms.html" target="_blank" style="color:#38bdf8; text-decoration:underline;">Terms &amp; Conditions</a> and understand the <a href="./privacy.html" target="_blank" style="color:#38bdf8; text-decoration:underline;">Privacy Policy</a> (DPDP Act, 2023).</span>
+            </label>
           </div>
 
           <button type="submit" class="btn btn-primary btn-block btn-lg" id="reg-submit-btn">Create Account →</button>

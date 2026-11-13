@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Grievance Redressal Portal — PathZeo Learning</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg" />
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <link rel="stylesheet" href="../css/pages.css" />
+  <style>
+    .grv-container {
+      max-width: 840px;
+      margin: 2rem auto 4rem;
+      padding: 2.25rem;
+      background: var(--card-bg, #1e293b);
+      border-radius: 16px;
+      border: 1px solid var(--border-color, #334155);
+    }
+    .officer-banner {
+      background: rgba(14, 165, 233, 0.1);
+      border: 1px solid #0284c7;
+      border-radius: 12px;
+      padding: 1.25rem;
+      margin-bottom: 2rem;
+    }
+  </style>
+</head>
+<body>
+  <div id="site-navbar"></div>
+
+  <main class="container">
+    <div class="grv-container">
+      <span class="badge badge-success mb-2">DPDP Act, 2023 Statutory Portal</span>
+      <h1>Grievance Redressal Portal</h1>
+      <p class="text-secondary">
+        Pursuant to Section 13 of India's Digital Personal Data Protection Act, 2023 and DPDP Rules, 2025, learners and parents/guardians may submit data protection concerns, access requests, or privacy grievances directly to our Data Protection &amp; Grievance Redressal Officer.
+      </p>
+
+      <div class="officer-banner">
+        <h3 style="color:#38bdf8; margin-top:0;">Statutory Grievance Redressal Officer Details</h3>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem; font-size:0.925rem; margin-top:0.75rem;">
+          <div><strong>Officer Name:</strong> Mr. Ankit Kumar Tyagi</div>
+          <div><strong>Designation:</strong> Data Protection &amp; Grievance Officer</div>
+          <div><strong>Official Email:</strong> <a href="mailto:privacy@pathzeo.com">privacy@pathzeo.com</a></div>
+          <div><strong>Grievance Desk:</strong> <a href="mailto:grievance@pathzeo.com">grievance@pathzeo.com</a></div>
+          <div><strong>Acknowledgement:</strong> Within 24 Hours</div>
+          <div><strong>Statutory Timeline:</strong> Resolution within 30 days</div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:2rem; padding:1.5rem;">
+        <h3 class="mb-2">Track Existing Grievance</h3>
+        <p class="text-secondary mb-3" style="font-size:0.9rem;">Enter your statutory ticket number (e.g., <code>PZ-GRV-20261113-ABCDEF</code>) to view real-time status.</p>
+        <div style="display:flex; gap:0.75rem;">
+          <input id="track-ticket-input" class="form-control" type="text" placeholder="PZ-GRV-..." style="text-transform:uppercase;" />
+          <button id="track-ticket-btn" class="btn btn-secondary">Check Status</button>
+        </div>
+        <div id="track-result-box" class="mt-3 hidden"></div>
+      </div>
+
+      <div class="card" style="padding:1.5rem;">
+        <h3 class="mb-2">File a New Privacy Grievance</h3>
+        <div id="grv-alert" class="alert hidden"></div>
+        <form id="grievance-form">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.85rem;">
+            <div class="form-group">
+              <label class="form-label" for="grv-name">Your Full Name</label>
+              <input id="grv-name" class="form-control" type="text" required placeholder="Full Name" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="grv-email">Email Address</label>
+              <input id="grv-email" class="form-control" type="email" required placeholder="name@example.com" />
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.85rem;">
+            <div class="form-group">
+              <label class="form-label" for="grv-category">Grievance Category</label>
+              <select id="grv-category" class="form-control" required>
+                <option value="data_access">Right of Access / Data Summary (Section 11)</option>
+                <option value="data_correction">Right of Correction / Updating</option>
+                <option value="data_erasure">Right of Erasure / Deletion</option>
+                <option value="minor_data">Minor / Child Data Protection (Section 9)</option>
+                <option value="consent_withdrawal">Consent Withdrawal</option>
+                <option value="security_concern">Security Vulnerability or Incident Report</option>
+                <option value="other">Other Privacy Concern</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="grv-subject">Subject</label>
+              <input id="grv-subject" class="form-control" type="text" required minlength="4" maxlength="200" placeholder="Brief summary of concern" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="grv-desc">Detailed Description of Grievance</label>
+            <textarea id="grv-desc" class="form-control" rows="5" required minlength="10" placeholder="Please provide specific details to assist our Grievance Officer in resolving your issue promptly..."></textarea>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-lg" id="grv-submit-btn">Submit Statutory Grievance &rarr;</button>
+        </form>
+      </div>
+    </div>
+  </main>
+
+  <script type="module">
+    import { mountPublicNavbar } from "../js/components/navbar.js";
+    import { escapeHtml } from "../js/utils/sanitizer.js";
+
+    mountPublicNavbar();
+
+    const form = document.getElementById("grievance-form");
+    const alertBox = document.getElementById("grv-alert");
+    const submitBtn = document.getElementById("grv-submit-btn");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Registering...";
+      alertBox.className = "alert hidden";
+
+      try {
+        const payload = {
+          complainant_name: document.getElementById("grv-name").value.trim(),
+          complainant_email: document.getElementById("grv-email").value.trim(),
+          category: document.getElementById("grv-category").value,
+          subject: document.getElementById("grv-subject").value.trim(),
+          description: document.getElementById("grv-desc").value.trim(),
+        };
+
+        const res = await fetch("/api/v1/privacy/grievance", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.detail || "Failed to submit grievance.");
+        }
+
+        alertBox.className = "alert alert-success";
+        alertBox.innerHTML = `
+          <strong>Grievance Registered Successfully!</strong><br />
+          Your Ticket Number is: <strong style="color:#38bdf8;">${escapeHtml(data.ticket_number)}</strong><br />
+          An official acknowledgement has been dispatched to your email address. Our Grievance Officer will investigate and respond within 30 days.
+        `;
+        form.reset();
+      } catch (err) {
+        alertBox.className = "alert alert-danger";
+        alertBox.textContent = err.message || "An error occurred while submitting your grievance.";
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Submit Statutory Grievance \u2192";
+      }
+    });
+
+    const trackBtn = document.getElementById("track-ticket-btn");
+    const trackInput = document.getElementById("track-ticket-input");
+    const trackBox = document.getElementById("track-result-box");
+
+    trackBtn.addEventListener("click", async () => {
+      const ticket = trackInput.value.trim().toUpperCase();
+      if (!ticket) return;
+
+      trackBtn.disabled = true;
+      trackBox.className = "mt-3 card";
+      trackBox.innerHTML = "<p class='text-muted'>Looking up ticket status...</p>";
+
+      try {
+        const res = await fetch(`/api/v1/privacy/grievance/${encodeURIComponent(ticket)}`);
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.detail || "Grievance ticket not found.");
+        }
+
+        trackBox.innerHTML = `
+          <h4 style="color:#38bdf8; margin-top:0;">Ticket: ${escapeHtml(data.ticket_number)}</h4>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem; font-size:0.9rem;">
+            <div><strong>Status:</strong> <span class="badge ${data.status === 'resolved' ? 'badge-success' : 'badge-warning'}">${escapeHtml(data.status.toUpperCase())}</span></div>
+            <div><strong>Category:</strong> ${escapeHtml(data.category)}</div>
+            <div><strong>Subject:</strong> ${escapeHtml(data.subject)}</div>
+            <div><strong>Filed On:</strong> ${escapeHtml(data.created_at)}</div>
+          </div>
+          ${data.resolution_notes ? `<div class="mt-2" style="background:rgba(15,23,42,0.4); padding:0.75rem; border-radius:6px;"><strong>Resolution Notes:</strong><br />${escapeHtml(data.resolution_notes)}</div>` : ""}
+        `;
+      } catch (err) {
+        trackBox.innerHTML = `<div class="alert alert-danger" style="margin:0;">${escapeHtml(err.message)}</div>`;
+      } finally {
+        trackBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
+

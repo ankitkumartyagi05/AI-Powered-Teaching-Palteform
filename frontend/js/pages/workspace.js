@@ -265,7 +265,7 @@ async function init() {
       const res = await generateNotes(videoId, document.getElementById("notes-format").value);
       out.innerHTML = renderSafeMarkdown(res.content || "");
     } catch (err) {
-      out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message)}</div>`;
+      out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message || "Unable to generate study notes. Please check connection and try again.")}</div>`;
     }
   });
 
@@ -282,7 +282,7 @@ async function init() {
       });
       await renderMermaidDiagram(out, res.content || "");
     } catch (err) {
-      out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message)}</div>`;
+      out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message || "Unable to generate diagram. Please check connection and try again.")}</div>`;
     }
   });
 
@@ -301,7 +301,7 @@ async function init() {
       });
       out.innerHTML = renderSafeMarkdown(res.content || "");
     } catch (err) {
-      out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message)}</div>`;
+      out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message || "Unable to generate explanation. Please check connection and try again.")}</div>`;
     }
   });
 

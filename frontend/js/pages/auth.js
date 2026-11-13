@@ -142,18 +142,10 @@ if (forgotForm || resetForm) {
     btn.disabled = true;
     try {
       const res = await forgotPassword(document.getElementById("forgot-email").value.trim());
-      if (res?.recovery_token && document.getElementById("reset-token")) {
-        document.getElementById("reset-token").value = res.recovery_token;
-        showAlert(
-          "Local preview mode: your 15-minute recovery token has been filled in below. Set your new password now.",
-          "success"
-        );
-      } else {
-        showAlert(
-          res?.message || "Recovery instructions sent. Please check your Inbox and Spam / Junk folder.",
-          "success"
-        );
-      }
+      showAlert(
+        res?.message || "If an active account matches this email, secure recovery instructions have been sent. Please check your Inbox and Spam / Junk folder.",
+        "success"
+      );
     } catch (err) {
       showAlert(err.message || "Unable to request recovery token.");
     } finally {

@@ -12,19 +12,14 @@ async function init() {
   mountAppShell({ activeNav: "settings", pageTitle: "Settings" });
 
   const themeSel = document.getElementById("settings-theme");
-  const apiInput = document.getElementById("settings-api-url");
   themeSel.value = user.preferred_theme || getTheme();
-  apiInput.value = window.localStorage.getItem("VIDYORA_API_BASE") || "";
-  apiInput.placeholder = getApiBaseUrl();
 
   document.getElementById("settings-save-btn")?.addEventListener("click", async () => {
     const theme = applyTheme(themeSel.value);
-    setApiBaseUrl(apiInput.value.trim());
     try {
       await updateProfile({ preferred_theme: theme });
     } catch {}
-    await checkApiHealth();
-    showToast("Settings saved!");
+    showToast("Preferences saved!");
   });
 
   // DPDP Act Section 11: Export Data

@@ -17,7 +17,8 @@
       <header id="app-topbar"></header>
       <main class="app-content">
         <div class="card" style="max-width:640px;">
-          <h3>Appearance &amp; Connection</h3>
+          <h3>Preferences &amp; Study Mode</h3>
+          <p class="text-secondary" style="font-size:0.875rem;">Customize your workspace appearance and study preferences.</p>
           <div class="form-group mt-3">
             <label class="form-label" for="settings-theme">Theme Preference</label>
             <select id="settings-theme" class="form-control">
@@ -26,10 +27,13 @@
             </select>
           </div>
           <div class="form-group">
-            <label class="form-label" for="settings-api-url">Backend API Base URL</label>
-            <input id="settings-api-url" class="form-control" type="url" placeholder="Auto-detected (/api/v1)" />
+            <label class="form-label" for="settings-focus-mode">Default Study Focus</label>
+            <select id="settings-focus-mode" class="form-control">
+              <option value="hour1">1-Hour Locked Focus Mode (Recommended)</option>
+              <option value="flexible">Open Navigation</option>
+            </select>
           </div>
-          <button type="button" class="btn btn-primary" id="settings-save-btn">Save Settings</button>
+          <button type="button" class="btn btn-primary" id="settings-save-btn">Save Preferences</button>
         </div>
 
         <div class="card mt-4" style="max-width:640px;">

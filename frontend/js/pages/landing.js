@@ -21,7 +21,7 @@ async function loadOverview() {
 
     const reviews = data?.reviews || [];
     if (!reviews.length) {
-      reviewsGrid.innerHTML = `<div class="card text-secondary">No learner reviews published yet. Be the first to share your experience!</div>`;
+      reviewsGrid.innerHTML = `<div class="card text-secondary">Learner reviews and verified feedback will appear here. Be the first to share your study experience!</div>`;
       return;
     }
 
@@ -42,7 +42,7 @@ async function loadOverview() {
       )
       .join("");
   } catch {
-    reviewsGrid.innerHTML = `<div class="card text-muted">Connect the backend API to load live metrics and reviews.</div>`;
+    reviewsGrid.innerHTML = `<div class="card text-secondary">Learner reviews and community feedback will appear here. Be the first to share your experience!</div>`;
   }
 }
 

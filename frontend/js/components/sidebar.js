@@ -80,9 +80,21 @@ export function mountAppShell({ activeNav = "", pageTitle = "PathZeo Learning" }
         <h2 style="margin:0; font-size:1.1rem;">${escapeHtml(pageTitle)}</h2>
       </div>
       <div style="display:flex; align-items:center; gap:0.5rem;">
+        <button type="button" class="btn btn-ghost btn-sm" data-theme-toggle title="Toggle light/dark theme"></button>
         <a class="btn btn-primary btn-sm" data-exit-nav href="${resolveFrontendUrl("pages/add-video.html")}">+ Add Lecture</a>
       </div>
     `;
+
+    initTheme();
+    const topbarThemeBtn = topbarHost.querySelector("[data-theme-toggle]");
+    if (topbarThemeBtn) {
+      topbarThemeBtn.addEventListener("click", () => {
+        const next = toggleTheme();
+        try {
+          updateProfile({ preferred_theme: next });
+        } catch {}
+      });
+    }
   }
 
   let backdrop = document.getElementById("sidebar-backdrop");

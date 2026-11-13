@@ -2,10 +2,12 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1.router import api_router
 from app.core.config import PROJECT_ROOT, get_settings
@@ -34,6 +36,27 @@ app = FastAPI(
     docs_url="/docs" if settings.APP_ENV != "production" else None,
     redoc_url="/redoc" if settings.APP_ENV != "production" else None,
 )
+
+
+@app.get("/health", tags=["health"])
+async def health_check():
+    return {"status": "healthy", "service": settings.APP_NAME}
+
+
+@app.get("/ready", tags=["health"])
+async def readiness_check():
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        logger.warning("Database readiness check failed.")
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable",
+        ) from exc
+
+    return {"status": "ready", "database": "available"}
+
 
 # Production Security Headers Middleware (OWASP Secure Headers, Clickjacking, MIME sniffing, XSS protection)
 @app.middleware("http")
@@ -72,6 +95,13 @@ if FRONTEND_DIR.exists():
         if sub_dir.exists():
             app.mount(f"/{sub}", StaticFiles(directory=str(sub_dir)), name=sub)
 
-    @app.get("/", include_in_schema=False)
-    async def serve_index():
-        return FileResponse(FRONTEND_DIR / "index.html")
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    async def serve_index(request: Request):
+        index_path = FRONTEND_DIR / "index.html"
+        if request.method == "HEAD":
+            return Response(
+                status_code=200,
+                media_type="text/html",
+                headers={"Content-Length": str(index_path.stat().st_size)},
+            )
+        return FileResponse(index_path)

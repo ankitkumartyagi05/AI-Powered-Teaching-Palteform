@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
@@ -37,23 +38,84 @@ def client():
             pass
 
 
+@pytest.fixture
+def health_client():
+    return TestClient(app)
+
+
 @pytest.fixture(autouse=True)
 def reset_limits():
     limiter.reset()
 
 
 def test_health_and_frontend_pages(client: TestClient):
+    # The existing versioned endpoint remains available for compatibility.
     res = client.get("/api/v1/health")
     assert res.status_code == 200
     assert res.json()["status"] == "ok"
 
-    for path in ("/", "/pages/login.html", "/pages/register.html", "/pages/forgot-password.html", "/pages/workspace.html"):
+    for path in (
+        "/",
+        "/pages/login.html",
+        "/pages/register.html",
+        "/pages/forgot-password.html",
+        "/pages/workspace.html",
+    ):
         r = client.get(path)
         assert r.status_code == 200, f"Failed serving {path}"
 
     ov = client.get("/api/v1/public/overview?reviews_limit=3")
     assert ov.status_code == 200
     assert "stats" in ov.json()
+
+
+def test_health_does_not_require_authentication(health_client: TestClient):
+    response = health_client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "healthy", "service": "PathZeo Learning"}
+
+
+def test_readiness_checks_database_connection(health_client: TestClient):
+    response = health_client.get("/ready")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ready", "database": "available"}
+
+
+def test_readiness_returns_503_when_database_is_unavailable(
+    health_client: TestClient, monkeypatch
+):
+    class UnavailableEngine:
+        def connect(self):
+            return self
+
+        async def __aenter__(self):
+            raise SQLAlchemyError("database unavailable")
+
+        async def __aexit__(self, exc_type, exc_value, traceback):
+            return False
+
+    monkeypatch.setattr("app.main.engine", UnavailableEngine())
+
+    response = health_client.get("/ready")
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Database unavailable"}
+    assert health_client.get("/health").json() == {
+        "status": "healthy",
+        "service": "PathZeo Learning",
+    }
+
+
+def test_head_root_returns_headers_without_body(health_client: TestClient):
+    get_response = health_client.get("/")
+    head_response = health_client.head("/")
+
+    assert head_response.status_code == 200
+    assert head_response.content == b""
+    assert head_response.headers["content-type"] == get_response.headers["content-type"]
+    assert head_response.headers["content-length"] == get_response.headers["content-length"]
 
 
 def test_auth_dob_minor_validation_and_reset(client: TestClient):

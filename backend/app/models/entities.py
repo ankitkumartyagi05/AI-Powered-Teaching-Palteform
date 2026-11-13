@@ -64,12 +64,12 @@ class User(Base):
 class RefreshToken(Base):
     __tablename__ = "refresh_tokens"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
     user_id: Mapped[str] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     token_hash: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
-    family_id: Mapped[str] = mapped_column(String(36), nullable=False, default=_uuid)
+    family_id: Mapped[str] = mapped_column(String(128), nullable=False, default=_uuid)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
@@ -78,7 +78,7 @@ class RefreshToken(Base):
 class PasswordResetToken(Base):
     __tablename__ = "password_reset_tokens"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
     user_id: Mapped[str] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
@@ -91,7 +91,7 @@ class PasswordResetToken(Base):
 class EmailChangeRequest(Base):
     __tablename__ = "email_change_requests"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
     user_id: Mapped[str] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
@@ -105,7 +105,7 @@ class EmailChangeRequest(Base):
 class Video(Base):
     __tablename__ = "videos"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
     user_id: Mapped[str] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
@@ -126,8 +126,8 @@ class Video(Base):
 class ProcessingJob(Base):
     __tablename__ = "processing_jobs"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    video_id: Mapped[str] = mapped_column(String(36), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
+    video_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False)
     user_id: Mapped[str] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
@@ -145,8 +145,8 @@ class ProcessingJob(Base):
 class Transcript(Base):
     __tablename__ = "transcripts"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    video_id: Mapped[str] = mapped_column(String(36), ForeignKey("videos.id", ondelete="CASCADE"), unique=True, nullable=False)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
+    video_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("videos.id", ondelete="CASCADE"), unique=True, nullable=False)
     language_code: Mapped[Optional[str]] = mapped_column(String(16), default="en")
     source: Mapped[str] = mapped_column(String(32), nullable=False, default="auto")
     provider_model: Mapped[Optional[str]] = mapped_column(String(120))
@@ -157,8 +157,8 @@ class TranscriptSegment(Base):
     __tablename__ = "transcript_segments"
     __table_args__ = (UniqueConstraint("transcript_id", "sequence_no", name="uq_transcript_segment_seq"),)
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    transcript_id: Mapped[str] = mapped_column(String(36), ForeignKey("transcripts.id", ondelete="CASCADE"), nullable=False)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
+    transcript_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("transcripts.id", ondelete="CASCADE"), nullable=False)
     sequence_no: Mapped[int] = mapped_column(Integer, nullable=False)
     start_seconds: Mapped[float] = mapped_column(Numeric(10, 3), nullable=False)
     end_seconds: Mapped[float] = mapped_column(Numeric(10, 3), nullable=False)
@@ -169,9 +169,9 @@ class TranscriptSegment(Base):
 class Topic(Base):
     __tablename__ = "topics"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    video_id: Mapped[str] = mapped_column(String(36), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False)
-    parent_topic_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("topics.id", ondelete="CASCADE"))
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
+    video_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False)
+    parent_topic_id: Mapped[Optional[str]] = mapped_column(Uuid(as_uuid=False), ForeignKey("topics.id", ondelete="CASCADE"))
     title: Mapped[str] = mapped_column(String(240), nullable=False)
     summary: Mapped[Optional[str]] = mapped_column(Text)
     start_seconds: Mapped[float] = mapped_column(Numeric(10, 3), nullable=False)
@@ -187,7 +187,7 @@ class TopicProgress(Base):
     user_id: Mapped[str] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
-    topic_id: Mapped[str] = mapped_column(String(36), ForeignKey("topics.id", ondelete="CASCADE"), primary_key=True)
+    topic_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("topics.id", ondelete="CASCADE"), primary_key=True)
     watched_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     completion_percent: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False, default=0.0)
     completed_manually: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -198,9 +198,9 @@ class TopicProgress(Base):
 class StudyAsset(Base):
     __tablename__ = "study_assets"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    video_id: Mapped[str] = mapped_column(String(36), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False)
-    topic_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("topics.id", ondelete="SET NULL"))
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
+    video_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False)
+    topic_id: Mapped[Optional[str]] = mapped_column(Uuid(as_uuid=False), ForeignKey("topics.id", ondelete="SET NULL"))
     user_id: Mapped[str] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
@@ -217,9 +217,9 @@ class StudyAsset(Base):
 class Question(Base):
     __tablename__ = "questions"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    video_id: Mapped[str] = mapped_column(String(36), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False)
-    topic_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("topics.id", ondelete="SET NULL"))
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
+    video_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False)
+    topic_id: Mapped[Optional[str]] = mapped_column(Uuid(as_uuid=False), ForeignKey("topics.id", ondelete="SET NULL"))
     question_text: Mapped[str] = mapped_column(Text, nullable=False)
     question_type: Mapped[str] = mapped_column(String(20), nullable=False, default="single_choice")
     difficulty: Mapped[str] = mapped_column(String(12), nullable=False, default="medium")
@@ -231,8 +231,8 @@ class Question(Base):
 class AnswerOption(Base):
     __tablename__ = "answer_options"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    question_id: Mapped[str] = mapped_column(String(36), ForeignKey("questions.id", ondelete="CASCADE"), nullable=False)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
+    question_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("questions.id", ondelete="CASCADE"), nullable=False)
     option_text: Mapped[str] = mapped_column(Text, nullable=False)
     is_correct: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     sort_order: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
@@ -241,11 +241,11 @@ class AnswerOption(Base):
 class ExamAttempt(Base):
     __tablename__ = "exam_attempts"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
     user_id: Mapped[str] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
-    video_id: Mapped[str] = mapped_column(String(36), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False)
+    video_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="in_progress")
     score_percent: Mapped[Optional[float]] = mapped_column(Numeric(5, 2))
     correct_count: Mapped[Optional[int]] = mapped_column(Integer)
@@ -258,17 +258,17 @@ class ExamResponse(Base):
     __tablename__ = "exam_responses"
     __table_args__ = (UniqueConstraint("attempt_id", "question_id", name="uq_attempt_question_response"),)
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    attempt_id: Mapped[str] = mapped_column(String(36), ForeignKey("exam_attempts.id", ondelete="CASCADE"), nullable=False)
-    question_id: Mapped[str] = mapped_column(String(36), ForeignKey("questions.id", ondelete="CASCADE"), nullable=False)
-    selected_option_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("answer_options.id", ondelete="SET NULL"))
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
+    attempt_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("exam_attempts.id", ondelete="CASCADE"), nullable=False)
+    question_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("questions.id", ondelete="CASCADE"), nullable=False)
+    selected_option_id: Mapped[Optional[str]] = mapped_column(Uuid(as_uuid=False), ForeignKey("answer_options.id", ondelete="SET NULL"))
     is_correct: Mapped[Optional[bool]] = mapped_column(Boolean)
 
 
 class Review(Base):
     __tablename__ = "reviews"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
     user_id: Mapped[str] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
@@ -286,7 +286,7 @@ class Review(Base):
 class FeedbackSubmission(Base):
     __tablename__ = "feedback_submissions"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
     user_id: Mapped[Optional[str]] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -309,8 +309,8 @@ class FeedbackSubmission(Base):
 class PlatformMessage(Base):
     __tablename__ = "platform_messages"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    thread_id: Mapped[str] = mapped_column(String(36), nullable=False, default=_uuid)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
+    thread_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False, default=_uuid)
     sender_id: Mapped[Optional[str]] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL")
     )

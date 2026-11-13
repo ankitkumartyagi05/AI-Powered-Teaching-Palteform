@@ -53,6 +53,7 @@ def create_access_token(subject: str, role: str = "student", extra: Optional[Dic
         "sub": subject,
         "role": role,
         "type": "access",
+        "jti": secrets.token_hex(16),
         "iat": now,
         "exp": now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
     }

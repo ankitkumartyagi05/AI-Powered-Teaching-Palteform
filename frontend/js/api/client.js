@@ -32,6 +32,7 @@ async function refreshAccessToken() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refresh_token: refreshToken }),
+        credentials: "include",
       });
       if (!res.ok) {
         clearSession();
@@ -59,9 +60,16 @@ function extractErrorMessage(payload, status) {
     if (first?.message) return first.message;
   }
   if (Array.isArray(payload.detail) && payload.detail.length) {
-    return payload.detail[0]?.msg || String(payload.detail[0]);
+    const first = payload.detail[0];
+    if (typeof first === "string") return first;
+    if (first?.msg) return first.msg;
+    if (first?.message) return first.message;
+    return String(first);
   }
   if (typeof payload.detail === "string") return payload.detail;
+  if (typeof payload.detail === "object" && payload.detail !== null) {
+    return payload.detail.msg || payload.detail.message || JSON.stringify(payload.detail);
+  }
   if (typeof payload.message === "string") return payload.message;
   if (typeof payload.error === "string") return payload.error;
   return `Request failed (${status})`;
@@ -82,7 +90,7 @@ export async function apiRequest(path, options = {}, retryOn401 = true) {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const response = await fetch(url, { ...options, headers });
+  const response = await fetch(url, { credentials: "include", ...options, headers });
 
   if (
     response.status === 401 &&

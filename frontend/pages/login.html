@@ -54,6 +54,12 @@
             </div>
           </div>
 
+          <div id="login-totp-group" class="form-group hidden">
+            <label class="form-label" for="login-totp">Authenticator 6-Digit Code (MFA)</label>
+            <input id="login-totp" class="form-control" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="8" autocomplete="one-time-code" placeholder="123456" />
+            <span class="form-help">Enter the 6-digit verification code from your authenticator app.</span>
+          </div>
+
           <button type="submit" class="btn btn-primary btn-block btn-lg" id="login-submit-btn">Sign In →</button>
         </form>
 

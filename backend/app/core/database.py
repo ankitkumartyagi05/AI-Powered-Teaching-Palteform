@@ -52,11 +52,17 @@ if (
     )
 
 
+engine_kwargs: dict = {
+    "pool_pre_ping": True,
+    "pool_recycle": 300,
+    "echo": False,
+}
+if DATABASE_URL.startswith("sqlite"):
+    engine_kwargs["execution_options"] = {"schema_translate_map": {"public": None}}
+
 engine: AsyncEngine = create_async_engine(
     DATABASE_URL,
-    pool_pre_ping=True,
-    pool_recycle=300,
-    echo=False,
+    **engine_kwargs,
 )
 
 AsyncSessionLocal = async_sessionmaker(
@@ -86,6 +92,12 @@ async def init_db_with_fallback() -> None:
 
             # create_all creates missing tables; it does NOT migrate existing columns.
             await connection.run_sync(Base.metadata.create_all)
+
+            if not DATABASE_URL.startswith("sqlite"):
+                await connection.execute(text("ALTER TABLE public.users ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(64);"))
+                await connection.execute(text("ALTER TABLE public.users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE;"))
+                await connection.execute(text("ALTER TABLE public.refresh_tokens ADD COLUMN IF NOT EXISTS family_id VARCHAR(128);"))
+                await connection.execute(text("ALTER TABLE public.refresh_tokens ALTER COLUMN family_id TYPE VARCHAR(128);"))
 
         active_db_mode = (
             "sqlite" if DATABASE_URL.startswith("sqlite") else "postgres"

@@ -1,7 +1,10 @@
+import logging
 import secrets
 from datetime import date, datetime, timedelta, timezone
+
+logger = logging.getLogger(__name__)
 from typing import Optional, Tuple
-from fastapi import HTTPException, Response, status
+from fastapi import BackgroundTasks, HTTPException, Response, status
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,8 +21,19 @@ from app.core.security import (
 )
 from app.models import EmailChangeRequest, PasswordResetToken, RefreshToken, User, Video
 from app.schemas.auth import TokenResponse, UserResponse
+from app.services.email_service import send_password_reset_email
 
 MIN_DOB = date(1962, 1, 1)
+HTTP_422_UNPROCESSABLE_CONTENT = getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422)
+
+
+def is_expired(expires_at: Optional[datetime]) -> bool:
+    """Check expiry cleanly supporting both offset-naive and offset-aware datetimes across engines."""
+    if expires_at is None:
+        return True
+    now = datetime.now(timezone.utc)
+    target = expires_at.replace(tzinfo=timezone.utc) if expires_at.tzinfo is None else expires_at.astimezone(timezone.utc)
+    return target < now
 
 
 def compute_age(dob: Optional[date]) -> Optional[int]:
@@ -40,14 +54,14 @@ def validate_dob_and_guardian(
     today = date.today()
     if dob < MIN_DOB or dob > today:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Date of birth must be between {MIN_DOB.isoformat()} and {today.isoformat()}.",
         )
     age = compute_age(dob)
     if age is not None and age < 18:
         if not (guardian_name and guardian_relationship and guardian_phone):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Guardian name, relationship, and phone are required for learners under 18.",
             )
 
@@ -140,7 +154,12 @@ async def issue_tokens(
     return TokenResponse(access_token=access, refresh_token=raw_refresh, user=user_to_response(user))
 
 
-async def register_user(db: AsyncSession, data, ip_address: str = "unknown") -> TokenResponse:
+async def register_user(
+    db: AsyncSession,
+    data,
+    ip_address: str = "unknown",
+    response: Optional[Response] = None,
+) -> TokenResponse:
     email = data.email.strip().lower()
     limiter.check_rate_limit(f"reg:{ip_address}", max_requests=10, window_seconds=3600)
 
@@ -166,7 +185,7 @@ async def register_user(db: AsyncSession, data, ip_address: str = "unknown") -> 
     await db.flush()
 
     log_security_event("AUTH_REGISTER_SUCCESS", "register", "created", user_id=user.id, email=email, ip_address=ip_address)
-    return await issue_tokens(db, user)
+    return await issue_tokens(db, user, response=response)
 
 
 async def login_user(
@@ -272,7 +291,7 @@ async def refresh_session(
     # Fetch token details
     rt = (await db.execute(select(RefreshToken).where(RefreshToken.token_hash == thash))).scalar_one()
 
-    if rt.expires_at < now:
+    if is_expired(rt.expires_at):
         log_security_event("AUTH_REFRESH_EXPIRED", "refresh", "expired", user_id=rt.user_id)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token expired.")
 
@@ -286,7 +305,11 @@ async def refresh_session(
     return await issue_tokens(db, user, response=response, family_id=rt.family_id)
 
 
-async def revoke_user_sessions(db: AsyncSession, user_id: str, current_token: Optional[str] = None) -> None:
+async def revoke_user_sessions(
+    db: AsyncSession,
+    user_id: Optional[str] = None,
+    current_token: Optional[str] = None,
+) -> None:
     """Revokes all server-side refresh tokens for a user, or a specific token."""
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     if current_token:
@@ -296,7 +319,7 @@ async def revoke_user_sessions(db: AsyncSession, user_id: str, current_token: Op
             .where(RefreshToken.token_hash == thash)
             .values(revoked_at=now)
         )
-    else:
+    elif user_id:
         await db.execute(
             update(RefreshToken)
             .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
@@ -305,7 +328,12 @@ async def revoke_user_sessions(db: AsyncSession, user_id: str, current_token: Op
     await db.commit()
 
 
-async def create_password_reset(db: AsyncSession, email: str, ip_address: str = "unknown") -> dict:
+async def create_password_reset(
+    db: AsyncSession,
+    email: str,
+    ip_address: str = "unknown",
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> dict:
     # Rate limit password recovery to prevent spamming
     limiter.check_rate_limit(f"pwreset:ip:{ip_address}", max_requests=5, window_seconds=900)
     limiter.check_rate_limit(f"pwreset:email:{email.lower()}", max_requests=3, window_seconds=900)
@@ -322,8 +350,13 @@ async def create_password_reset(db: AsyncSession, email: str, ip_address: str = 
         db.add(PasswordResetToken(user_id=user.id, token_hash=hash_token(raw_token), expires_at=expires))
         await db.commit()
         log_security_event("AUTH_RESET_REQUESTED", "forgot_password", "token_created", user_id=user.id, ip_address=ip_address)
-        # Note: In production with SMTP configured, send raw_token in email body.
-        # For security audit tests / local environments, return message without leaking OTP/token in API response.
+        logger.info("[DEV_PASSWORD_RESET] Generated recovery token for %s: %s", user.email, raw_token)
+
+        # Dispatch real password reset email via Resend
+        if background_tasks:
+            background_tasks.add_task(send_password_reset_email, user.email, raw_token, user.display_name)
+        else:
+            await send_password_reset_email(user.email, raw_token, user.display_name)
 
     return {"message": generic_msg}
 
@@ -337,7 +370,7 @@ async def complete_password_reset(db: AsyncSession, token: str, new_password: st
     ).scalar_one_or_none()
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
-    if not prt or prt.used_at is not None or prt.expires_at < now:
+    if not prt or prt.used_at is not None or is_expired(prt.expires_at):
         log_security_event("AUTH_RESET_FAIL", "reset_password", "invalid_or_expired_token", ip_address=ip_address)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired recovery token.")
 
@@ -389,7 +422,7 @@ async def confirm_email_change(db: AsyncSession, token: str, ip_address: str = "
     req = (await db.execute(select(EmailChangeRequest).where(EmailChangeRequest.token_hash == thash))).scalar_one_or_none()
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
-    if not req or req.used_at is not None or req.expires_at < now:
+    if not req or req.used_at is not None or is_expired(req.expires_at):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired verification token.")
 
     user = (await db.execute(select(User).where(User.id == req.user_id))).scalar_one_or_none()

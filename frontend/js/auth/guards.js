@@ -1,11 +1,12 @@
-import { getAccessToken, isAdmin, setUserProfile, clearSession } from "./session.js";
+import { getAccessToken, getRefreshToken, isAuthenticated, isAdmin, setUserProfile, clearSession } from "./session.js";
 import { resolveFrontendUrl } from "../utils/paths.js";
 import { applyTheme } from "../utils/theme.js";
 import { getMe } from "../api/auth.js";
 
 export async function requireAuth() {
   const token = getAccessToken();
-  if (!token) {
+  const refreshToken = getRefreshToken();
+  if (!token && !refreshToken) {
     window.location.replace(resolveFrontendUrl("pages/login.html"));
     return null;
   }
@@ -34,7 +35,7 @@ export async function requireAdmin() {
 }
 
 export function redirectIfAuthenticated() {
-  if (getAccessToken()) {
+  if (isAuthenticated()) {
     window.location.replace(
       resolveFrontendUrl(isAdmin() ? "pages/admin.html" : "pages/dashboard.html")
     );

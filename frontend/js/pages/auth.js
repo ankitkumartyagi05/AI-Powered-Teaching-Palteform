@@ -26,18 +26,32 @@ if (loginForm) {
   loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = document.getElementById("login-submit-btn");
+    const totpGroup = document.getElementById("login-totp-group");
+    const totpInput = document.getElementById("login-totp");
     btn.disabled = true;
     alertEl?.classList.add("hidden");
     try {
+      const totpVal = totpInput?.value.trim();
       const res = await login({
         email: document.getElementById("login-email").value.trim(),
         password: document.getElementById("login-password").value,
+        ...(totpVal ? { totp_code: totpVal } : {}),
       });
       showToast("Signed in successfully.");
       const target = res?.user?.role === "admin" ? "pages/admin.html" : "pages/dashboard.html";
       window.location.href = resolveFrontendUrl(target);
     } catch (err) {
-      showAlert(err.message || "Invalid email or password.");
+      const errMsg = err.message || "Invalid email or password.";
+      if (
+        (errMsg.toLowerCase().includes("mfa") || errMsg.toLowerCase().includes("totp")) &&
+        totpGroup
+      ) {
+        totpGroup.classList.remove("hidden");
+        totpInput?.focus();
+        showAlert("This account requires Two-Factor Authentication. Please enter your 6-digit Authenticator code above.", "warning");
+      } else {
+        showAlert(errMsg);
+      }
       btn.disabled = false;
     }
   });

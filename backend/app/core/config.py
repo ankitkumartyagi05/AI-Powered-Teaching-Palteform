@@ -1,6 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import model_validator
 
@@ -10,7 +10,10 @@ PROJECT_ROOT = BACKEND_DIR.parent
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=str(BACKEND_DIR / ".env"),
+        env_file=(
+            str(PROJECT_ROOT / ".env"),
+            str(BACKEND_DIR / ".env"),
+        ),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -39,7 +42,7 @@ class Settings(BaseSettings):
 
     AI_PROVIDER: str = "gemini"
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.8-flash"
     TRANSCRIPTION_PROVIDER: str = "auto"
 
     MAX_UPLOAD_BYTES: int = 524288000
@@ -47,9 +50,18 @@ class Settings(BaseSettings):
     ALLOWED_VIDEO_MIME_TYPES: str = "video/mp4,video/webm,video/quicktime,video/x-matroska"
     FFMPEG_PATH: str = "ffmpeg"
 
-    # Security configuration
+    # Security & HTTPS configuration
     COOKIE_SECURE: bool = False
     COOKIE_SAMESITE: str = "lax"
+    ENFORCE_HTTPS: bool = False
+    SSL_KEYFILE: Optional[str] = None
+    SSL_CERTFILE: Optional[str] = None
+
+    # Resend Email Integration
+    RESEND_API_KEY: Optional[str] = None
+    Resend_Email: Optional[str] = None
+    RESEND_FROM: str = "PathZeo Learning <onboarding@resend.dev>"
+    FRONTEND_URL: str = "http://localhost:8000"
 
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
@@ -68,6 +80,11 @@ class Settings(BaseSettings):
         if not raw or raw == "*":
             return ["*"] if self.APP_ENV != "production" else []
         return [o.strip() for o in raw.split(",") if o.strip()]
+
+    @property
+    def effective_resend_api_key(self) -> Optional[str]:
+        val = self.RESEND_API_KEY or self.Resend_Email
+        return val.strip() if val else None
 
     @property
     def storage_root_path(self) -> Path:

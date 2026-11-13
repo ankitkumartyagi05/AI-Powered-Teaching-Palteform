@@ -1,4 +1,4 @@
-﻿.env
+.env
 .env.*
 !.env.example
 venv/
@@ -9,3 +9,5 @@ node_modules/
 dist/
 build/
 *.log
+certs/
+*.pem

@@ -25,7 +25,8 @@ export function getApiBaseUrl() {
   const { protocol, hostname, port } = window.location;
   if (protocol === "file:" || (port && port !== "8000")) {
     const host = hostname || "127.0.0.1";
-    return `http://${host}:8000/api/v1`;
+    const scheme = protocol === "https:" ? "https:" : "http:";
+    return `${scheme}//${host}:8000/api/v1`;
   }
   return "/api/v1";
 }

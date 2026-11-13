@@ -36,8 +36,26 @@ export function clearSession() {
   window.localStorage.removeItem(USER_PROFILE_KEY);
 }
 
+export function isTokenExpired(token) {
+  if (!token) return true;
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return true;
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+    if (!payload.exp) return false;
+    return Date.now() >= payload.exp * 1000;
+  } catch {
+    return true;
+  }
+}
+
 export function isAuthenticated() {
-  return Boolean(getAccessToken());
+  const token = getAccessToken();
+  if (!token) return false;
+  if (isTokenExpired(token)) {
+    return Boolean(getRefreshToken());
+  }
+  return true;
 }
 
 export function isAdmin() {

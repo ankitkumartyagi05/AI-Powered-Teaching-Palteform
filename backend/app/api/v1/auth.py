@@ -1,12 +1,23 @@
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Cookie, Depends, File, HTTPException, Request, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Cookie,
+    Depends,
+    File,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_optional_user
 from app.core.audit import extract_client_ip, log_security_event
 from app.core.config import get_settings
 from app.core.database import get_db
@@ -59,7 +70,7 @@ async def register(
     db: AsyncSession = Depends(get_db),
 ):
     ip = extract_client_ip(request)
-    tokens = await register_user(db, payload, ip_address=ip)
+    tokens = await register_user(db, payload, ip_address=ip, response=response)
     return tokens
 
 
@@ -104,15 +115,17 @@ async def logout(
     payload: LogoutRequest,
     response: Response,
     refresh_cookie: Optional[str] = Cookie(None, alias="pz_refresh_token"),
-    user: Optional[User] = Depends(get_current_user),
+    user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Enforces server-side session revocation on logout (Requirement 9)."""
     token = payload.refresh_token or refresh_cookie
-    if user:
-        await revoke_user_sessions(db, user.id, current_token=token)
-        log_security_event("AUTH_LOGOUT", "logout", "revoked_sessions", user_id=user.id)
     clear_secure_auth_cookies(response)
+    user_id = user.id if user else None
+    if token or user_id:
+        await revoke_user_sessions(db, user_id=user_id, current_token=token)
+    if user:
+        log_security_event("AUTH_LOGOUT", "logout", "revoked_sessions", user_id=user.id)
     return {"message": "Logged out successfully. Server-side session revoked."}
 
 
@@ -120,11 +133,12 @@ async def logout(
 async def forgot_password(
     payload: ForgotPasswordRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
     """Generates cryptographically random single-use reset token and prevents enumeration."""
     ip = extract_client_ip(request)
-    return await create_password_reset(db, payload.email, ip_address=ip)
+    return await create_password_reset(db, payload.email, ip_address=ip, background_tasks=background_tasks)
 
 
 @router.post("/reset-password")

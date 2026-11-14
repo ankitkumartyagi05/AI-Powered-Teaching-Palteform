@@ -149,7 +149,7 @@ async def generate_notes(
         asset_type="notes",
         content=content,
         model_name="pathzeo-notes",
-        source_segment_ids=json.dumps(seg_ids),
+        source_segment_ids=seg_ids,
     )
     db.add(asset)
     await db.commit()
@@ -215,7 +215,7 @@ async def generate_exam(
             topic_id=spec.get("topic_id"),
             question_text=spec["question_text"],
             explanation=spec["explanation"],
-            source_segment_ids="[]",
+            source_segment_ids=[],
         )
         all_questions.append(q)
         for idx, opt in enumerate(spec["options"]):

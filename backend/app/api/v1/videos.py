@@ -90,7 +90,7 @@ async def _seed_initial_learning_artifacts(db: AsyncSession, video: Video, title
                 start_seconds=td["start_seconds"],
                 end_seconds=td["end_seconds"],
                 sort_order=td["sort_order"],
-                evidence_segment_ids=json.dumps([seg_id]),
+                evidence_segment_ids=[seg_id],
             )
         )
     db.add_all(segments)

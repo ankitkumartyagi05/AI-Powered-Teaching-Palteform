@@ -1,6 +1,8 @@
+import json
 import uuid
 from datetime import date, datetime, timezone
-from typing import Optional
+from typing import Any, List, Optional
+from uuid import UUID as PyUUID
 
 from sqlalchemy import (
     Boolean,
@@ -15,9 +17,80 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
 )
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import TypeDecorator
 
 from app.core.database import Base
+
+
+class UUIDArray(TypeDecorator):
+    """Cross-database UUID Array type: native ARRAY(UUID) on PostgreSQL, JSON text on SQLite."""
+    impl = Text
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql":
+            return dialect.type_descriptor(ARRAY(PG_UUID(as_uuid=True)))
+        return dialect.type_descriptor(Text())
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return [] if dialect.name == "postgresql" else "[]"
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+                value = parsed if isinstance(parsed, list) else [value]
+            except Exception:
+                value = [value] if value.strip() and value.strip() != "[]" else []
+        elif not isinstance(value, (list, tuple, set)):
+            value = [value]
+
+        if dialect.name == "postgresql":
+            out = []
+            for item in value:
+                if isinstance(item, PyUUID):
+                    out.append(item)
+                elif item:
+                    try:
+                        out.append(PyUUID(str(item).strip()))
+                    except Exception:
+                        pass
+            return out
+        else:
+            return json.dumps([str(x) for x in value if x])
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return []
+        if isinstance(value, list):
+            return [str(x) for x in value]
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+                return [str(x) for x in parsed] if isinstance(parsed, list) else []
+            except Exception:
+                return []
+        return []
+
+
+class JSONBContent(TypeDecorator):
+    """Cross-database JSONB/Text type: JSONB on PostgreSQL, Text on SQLite."""
+    impl = Text
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql":
+            return dialect.type_descriptor(JSONB())
+        return dialect.type_descriptor(Text())
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        return value
+
+    def process_result_value(self, value, dialect):
+        return value
 
 
 def _uuid() -> str:
@@ -177,7 +250,7 @@ class Topic(Base):
     start_seconds: Mapped[float] = mapped_column(Numeric(10, 3), nullable=False)
     end_seconds: Mapped[float] = mapped_column(Numeric(10, 3), nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    evidence_segment_ids: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    evidence_segment_ids = mapped_column(UUIDArray, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
 
 
@@ -206,11 +279,11 @@ class StudyAsset(Base):
     )
     asset_type: Mapped[str] = mapped_column(String(24), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="ready")
-    content: Mapped[Optional[str]] = mapped_column(Text)
+    content = mapped_column(JSONBContent, nullable=True)
     object_key: Mapped[Optional[str]] = mapped_column(Text)
     model_name: Mapped[Optional[str]] = mapped_column(String(120))
     prompt_version: Mapped[Optional[str]] = mapped_column(String(40))
-    source_segment_ids: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    source_segment_ids = mapped_column(UUIDArray, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
 
 
@@ -224,7 +297,7 @@ class Question(Base):
     question_type: Mapped[str] = mapped_column(String(20), nullable=False, default="single_choice")
     difficulty: Mapped[str] = mapped_column(String(12), nullable=False, default="medium")
     explanation: Mapped[Optional[str]] = mapped_column(Text)
-    source_segment_ids: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    source_segment_ids = mapped_column(UUIDArray, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
 
 

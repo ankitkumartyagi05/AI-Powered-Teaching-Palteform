@@ -137,17 +137,21 @@
   font-weight: 500;
   font-size: 0.9375rem;
   text-decoration: none !important;
+  transition: all 0.16s ease;
+  position: relative;
 }
 
 .sidebar-link:hover {
   background: var(--bg-surface-muted);
   color: var(--text-primary);
+  transform: translateX(2px);
 }
 
 .sidebar-link.active {
   background: var(--color-success-bg);
   color: var(--color-primary);
   font-weight: 700;
+  box-shadow: inset 3px 0 0 var(--color-accent);
 }
 
 .app-main {

@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
 
     SECRET_KEY: str = "dev-secret-change-me-in-production-32chars"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 5
     REFRESH_TOKEN_EXPIRE_DAYS: int = 14
     ALLOWED_ORIGINS: str = "http://localhost:8000,http://127.0.0.1:8000"
 

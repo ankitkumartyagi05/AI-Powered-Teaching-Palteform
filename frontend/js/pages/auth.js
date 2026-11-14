@@ -3,6 +3,7 @@ import { initFloatingDock } from "../components/connection-modal.js";
 import { initPasswordToggles } from "../utils/password-toggle.js";
 import { initDobCalendar } from "../utils/dob-calendar.js";
 import { redirectIfAuthenticated } from "../auth/guards.js";
+import { consumeSessionExpiredNotice } from "../auth/session.js";
 import { login, register, forgotPassword, resetPassword } from "../api/auth.js";
 import { resolveFrontendUrl } from "../utils/paths.js";
 import { showToast } from "../components/toast.js";
@@ -22,6 +23,12 @@ function showAlert(msg, type = "danger") {
 // Login page
 const loginForm = document.getElementById("login-form");
 if (loginForm) {
+  const params = new URLSearchParams(window.location.search);
+  const expiredNotice = consumeSessionExpiredNotice() || (params.get("expired") === "1" ? "inactivity" : null);
+  if (expiredNotice) {
+    showAlert("Your session expired after 5 minutes of inactivity for your protection. Please sign in to continue.", "warning");
+  }
+
   redirectIfAuthenticated();
   loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();

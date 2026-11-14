@@ -1,9 +1,24 @@
-import { getAccessToken, getRefreshToken, isAuthenticated, isAdmin, setUserProfile, clearSession } from "./session.js";
+import {
+  getAccessToken,
+  getRefreshToken,
+  isAuthenticated,
+  isAdmin,
+  setUserProfile,
+  clearSession,
+  isSessionTimedOut,
+  handleSessionTimeout,
+  initInactivityTracker,
+  updateLastActivity,
+} from "./session.js";
 import { resolveFrontendUrl } from "../utils/paths.js";
 import { applyTheme } from "../utils/theme.js";
 import { getMe } from "../api/auth.js";
 
 export async function requireAuth() {
+  if (isSessionTimedOut()) {
+    handleSessionTimeout("inactivity");
+    return null;
+  }
   const token = getAccessToken();
   const refreshToken = getRefreshToken();
   if (!token && !refreshToken) {
@@ -13,6 +28,8 @@ export async function requireAuth() {
   try {
     const user = await getMe();
     setUserProfile(user);
+    updateLastActivity();
+    initInactivityTracker();
     if (user?.preferred_theme) {
       applyTheme(user.preferred_theme);
     }

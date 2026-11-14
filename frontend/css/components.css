@@ -10,8 +10,13 @@
   font-weight: 600;
   font-size: 0.9375rem;
   line-height: 1.2;
-  transition: all 0.16s ease;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   text-decoration: none !important;
+  cursor: pointer;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .btn:disabled {
@@ -22,10 +27,12 @@
 .btn-primary {
   background: var(--color-accent);
   color: #ffffff;
+  box-shadow: 0 2px 6px rgba(22, 163, 74, 0.2);
 }
 
 .btn-primary:hover:not(:disabled) {
   background: var(--color-accent-hover);
+  box-shadow: 0 4px 14px rgba(22, 163, 74, 0.3);
   transform: translateY(-1px);
 }
 
@@ -37,6 +44,8 @@
 
 .btn-secondary:hover:not(:disabled) {
   background: var(--bg-surface-muted);
+  border-color: var(--text-muted);
+  transform: translateY(-1px);
 }
 
 .btn-ghost {
@@ -52,10 +61,12 @@
 .btn-danger {
   background: var(--color-danger);
   color: #ffffff;
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.2);
 }
 
 .btn-danger:hover:not(:disabled) {
   filter: brightness(0.92);
+  transform: translateY(-1px);
 }
 
 .btn-amber {
@@ -66,6 +77,7 @@
 .btn-sm {
   padding: 0.42rem 0.8rem;
   font-size: 0.8125rem;
+  border-radius: 6px;
 }
 
 .btn-lg {
@@ -84,6 +96,12 @@
   border-radius: var(--radius-md);
   padding: 1.25rem;
   box-shadow: var(--shadow-xs);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+article.card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
 }
 
 .card-header {

@@ -1,6 +1,6 @@
 import { resolveFrontendUrl } from "../utils/paths.js";
 import { getTheme, toggleTheme, initTheme } from "../utils/theme.js";
-import { isAuthenticated, isAdmin } from "../auth/session.js";
+import { isAuthenticated, isAdmin, initInactivityTracker } from "../auth/session.js";
 import { logout } from "../api/auth.js";
 import { initFloatingDock } from "./connection-modal.js";
 import { initCookieBanner } from "./cookie-banner.js";
@@ -13,6 +13,9 @@ export function mountPublicNavbar(containerId = "site-navbar") {
   if (!host) return;
 
   const authed = isAuthenticated();
+  if (authed) {
+    initInactivityTracker();
+  }
   const logoSrc = resolveFrontendUrl(getTheme() === "dark" ? "assets/logo-dark.svg" : "assets/logo.svg");
   const dashboardHref = resolveFrontendUrl(isAdmin() ? "pages/admin.html" : "pages/dashboard.html");
 

@@ -1,5 +1,13 @@
 import { getApiBaseUrl } from "../utils/paths.js";
-import { getAccessToken, getRefreshToken, setSession, clearSession } from "../auth/session.js";
+import {
+  getAccessToken,
+  getRefreshToken,
+  setSession,
+  clearSession,
+  isSessionTimedOut,
+  handleSessionTimeout,
+  updateLastActivity,
+} from "../auth/session.js";
 
 const NO_REFRESH_PATHS = [
   "/auth/login",
@@ -77,6 +85,13 @@ function extractErrorMessage(payload, status) {
 
 export async function apiRequest(path, options = {}, retryOn401 = true) {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+
+  // Enforce 5-minute inactivity session expiration across authenticated calls
+  if (!NO_REFRESH_PATHS.some((p) => normalizedPath.startsWith(p)) && isSessionTimedOut()) {
+    handleSessionTimeout("inactivity");
+    throw new ApiError("Your session expired due to 5 minutes of inactivity. Please sign in again.", 401);
+  }
+
   const url = `${getApiBaseUrl()}${normalizedPath}`;
   const headers = new Headers(options.headers || {});
   const isFormData = options.body instanceof FormData;
@@ -91,6 +106,9 @@ export async function apiRequest(path, options = {}, retryOn401 = true) {
   }
 
   const response = await fetch(url, { credentials: "include", ...options, headers });
+  if (response.ok) {
+    updateLastActivity();
+  }
 
   if (
     response.status === 401 &&

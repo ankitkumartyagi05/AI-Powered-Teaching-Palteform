@@ -1,7 +1,7 @@
 import { resolveFrontendUrl } from "../utils/paths.js";
 import { getTheme, initTheme } from "../utils/theme.js";
 import { escapeHtml } from "../utils/sanitizer.js";
-import { getUserProfile } from "../auth/session.js";
+import { getUserProfile, initInactivityTracker } from "../auth/session.js";
 import { logout } from "../api/auth.js";
 import { initFloatingDock } from "./connection-modal.js";
 import { initCookieBanner } from "./cookie-banner.js";
@@ -25,6 +25,7 @@ export function mountAppShell({ activeNav = "", pageTitle = "PathZeo Learning" }
   initTheme();
   initFloatingDock();
   initCookieBanner();
+  initInactivityTracker();
 
   const user = getUserProfile() || { display_name: "Learner", role: "student" };
   const isAdminUser = user.role === "admin";
@@ -63,10 +64,19 @@ export function mountAppShell({ activeNav = "", pageTitle = "PathZeo Learning" }
           )
           .join("")}
       </nav>
-      <div style="border-top:1px solid var(--border-color); padding-top:0.85rem;">
-        <div style="font-size:0.85rem; font-weight:700;">${escapeHtml(user.display_name || "Learner")}</div>
-        <div class="text-muted" style="font-size:0.75rem; margin-bottom:0.65rem;">${escapeHtml(user.email || "")}</div>
-        <button type="button" class="btn btn-secondary btn-sm btn-block" data-exit-nav id="sidebar-logout-btn">Sign Out</button>
+      <div style="border-top:1px solid var(--border-color); padding-top:0.85rem; margin-top:auto;">
+        <div style="display:flex; align-items:center; gap:0.6rem; margin-bottom:0.75rem;">
+          <div style="width:34px; height:34px; border-radius:50%; background:var(--color-success-bg); color:var(--color-primary); display:flex; align-items:center; justify-content:center; font-weight:700; font-size:0.9rem; flex-shrink:0;">
+            ${escapeHtml((user.display_name || "L").slice(0, 1).toUpperCase())}
+          </div>
+          <div style="min-width:0; flex:1;">
+            <div style="font-size:0.85rem; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(user.display_name || "Learner")}</div>
+            <div class="text-muted" style="font-size:0.72rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(user.email || "")}</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm btn-block" data-exit-nav id="sidebar-logout-btn">
+          <span>🚪</span> Sign Out
+        </button>
       </div>
     `;
   }
@@ -77,9 +87,13 @@ export function mountAppShell({ activeNav = "", pageTitle = "PathZeo Learning" }
     topbarHost.innerHTML = `
       <div style="display:flex; align-items:center; gap:0.75rem;">
         <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Open menu">☰</button>
-        <h2 style="margin:0; font-size:1.1rem;">${escapeHtml(pageTitle)}</h2>
+        <h2 style="margin:0; font-size:1.1rem; font-weight:700;">${escapeHtml(pageTitle)}</h2>
       </div>
-      <div style="display:flex; align-items:center; gap:0.5rem;">
+      <div style="display:flex; align-items:center; gap:0.65rem;">
+        <span class="badge badge-muted" style="font-size:0.72rem; display:inline-flex; align-items:center; gap:0.35rem;" title="Automatic 5-minute inactivity security active">
+          <span style="width:6px; height:6px; border-radius:50%; background:var(--color-success); display:inline-block;"></span>
+          Session Active
+        </span>
         <button type="button" class="btn btn-ghost btn-sm" data-theme-toggle title="Toggle light/dark theme"></button>
         <a class="btn btn-primary btn-sm" data-exit-nav href="${resolveFrontendUrl("pages/add-video.html")}">+ Add Lecture</a>
       </div>

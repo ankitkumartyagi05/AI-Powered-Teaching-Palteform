@@ -28,6 +28,8 @@ export const getSegments = (videoId, includeVisuals = true) =>
   apiGet(`/videos/${videoId}/segments?include_visuals=${includeVisuals}`);
 export const lockSegmentHour = (videoId, hour) =>
   apiPost(`/videos/${videoId}/segments/lock`, { hour });
+export const completeSegment = (videoId, hour) =>
+  apiPost(`/videos/${videoId}/segments/${hour}/complete`);
 
 export const getScratchpad = (videoId) => apiGet(`/videos/${videoId}/scratchpad`);
 export const saveScratchpad = (videoId, content) =>

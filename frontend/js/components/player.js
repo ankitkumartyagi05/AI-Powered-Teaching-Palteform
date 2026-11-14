@@ -22,10 +22,11 @@ function ensureYouTubeApi() {
 }
 
 export class LecturePlayer {
-  constructor({ viewportEl, video, startSeconds = 0, onTimeUpdate, onBoundClamped }) {
+  constructor({ viewportEl, video, startSeconds = 0, playbackRate = 1.0, onTimeUpdate, onBoundClamped }) {
     this.viewportEl = viewportEl;
     this.video = video;
     this.startSeconds = Math.max(0, Number(startSeconds) || 0);
+    this.playbackRate = Number(playbackRate) || 1.0;
     this.onTimeUpdate = onTimeUpdate;
     this.onBoundClamped = onBoundClamped;
     this.minBound = 0;
@@ -38,6 +39,28 @@ export class LecturePlayer {
   setBounds(minSeconds, maxSeconds) {
     this.minBound = Math.max(0, Number(minSeconds) || 0);
     this.maxBound = maxSeconds !== null && maxSeconds !== undefined ? Number(maxSeconds) : null;
+  }
+
+  setPlaybackRate(rate) {
+    this.playbackRate = Number(rate) || 1.0;
+    if (this.htmlVideo) {
+      this.htmlVideo.playbackRate = this.playbackRate;
+    }
+    if (this.ytPlayer && typeof this.ytPlayer.setPlaybackRate === "function") {
+      try {
+        this.ytPlayer.setPlaybackRate(this.playbackRate);
+      } catch {}
+    }
+  }
+
+  getPlaybackRate() {
+    if (this.htmlVideo) return this.htmlVideo.playbackRate || this.playbackRate;
+    if (this.ytPlayer && typeof this.ytPlayer.getPlaybackRate === "function") {
+      try {
+        return this.ytPlayer.getPlaybackRate() || this.playbackRate;
+      } catch {}
+    }
+    return this.playbackRate;
   }
 
   async mount() {
@@ -59,10 +82,12 @@ export class LecturePlayer {
     this.viewportEl.innerHTML = `<video id="pz-html-video" controls playsinline preload="metadata"></video>`;
     this.htmlVideo = this.viewportEl.querySelector("#pz-html-video");
     this.htmlVideo.src = src;
+    this.htmlVideo.playbackRate = this.playbackRate;
     this.htmlVideo.addEventListener("loadedmetadata", () => {
       if (this.startSeconds > 0) {
         this.htmlVideo.currentTime = this.startSeconds;
       }
+      this.htmlVideo.playbackRate = this.playbackRate;
     });
     this.htmlVideo.addEventListener("timeupdate", () => {
       const t = this.htmlVideo.currentTime || 0;
@@ -84,12 +109,17 @@ export class LecturePlayer {
         },
         events: {
           onReady: () => {
+            if (this.ytPlayer && typeof this.ytPlayer.setPlaybackRate === "function") {
+              try {
+                this.ytPlayer.setPlaybackRate(this.playbackRate);
+              } catch {}
+            }
             this.pollTimer = window.setInterval(() => {
               if (!this.ytPlayer || typeof this.ytPlayer.getCurrentTime !== "function") return;
               const t = this.ytPlayer.getCurrentTime() || 0;
               this.enforceBounds(t);
               if (this.onTimeUpdate) this.onTimeUpdate(t);
-            }, 1000);
+            }, 500);
           },
         },
       });
@@ -102,7 +132,7 @@ export class LecturePlayer {
     if (this.maxBound !== null && currentTime > this.maxBound + 1.5) {
       this.seekTo(this.maxBound);
       if (this.onBoundClamped) {
-        this.onBoundClamped(`Locked to current hour (ends at ${formatTimestamp(this.maxBound)}).`);
+        this.onBoundClamped(`Locked to current session (ends at ${formatTimestamp(this.maxBound)}).`);
       }
     } else if (currentTime < this.minBound - 1.5) {
       this.seekTo(this.minBound);
@@ -145,4 +175,3 @@ export class LecturePlayer {
     this.htmlVideo = null;
   }
 }
-

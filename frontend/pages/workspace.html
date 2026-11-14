@@ -37,9 +37,84 @@
                   <strong id="ws-video-title">Loading lecture...</strong>
                   <div class="text-muted" style="font-size:0.78rem;" id="ws-video-time">00:00:00</div>
                 </div>
-                <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+                  <!-- Playback Speed Control -->
+                  <div style="display:inline-flex; align-items:center; gap:0.35rem; background:var(--bg-card); padding:0.25rem 0.6rem; border-radius:var(--radius-sm, 6px); border:1px solid var(--border-color);">
+                    <label for="player-speed-select" style="font-size:0.75rem; font-weight:700; color:var(--text-muted); margin:0;">⚡ Speed:</label>
+                    <select id="player-speed-select" style="border:none; background:transparent; font-weight:700; font-size:0.85rem; cursor:pointer; color:var(--text-primary); outline:none;">
+                      <option value="0.75">0.75x</option>
+                      <option value="1" selected>1.0x</option>
+                      <option value="1.25">1.25x</option>
+                      <option value="1.5">1.5x</option>
+                      <option value="1.75">1.75x</option>
+                      <option value="2">2.0x</option>
+                    </select>
+                  </div>
                   <button type="button" class="btn btn-secondary btn-sm" id="btn-fullscreen">⛶ Fullscreen</button>
                   <button type="button" class="btn btn-primary btn-sm" id="btn-start-quiz">📝 Take Quiz</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 30-Minute Study Slot & Smart Content Timer Card -->
+            <div class="card mt-3" id="study-slot-card" style="border: 2px solid var(--border-color); border-radius: var(--radius-lg, 12px);">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+                <div>
+                  <div style="display:flex; align-items:center; gap:0.5rem;">
+                    <span style="font-size:1.2rem;">⏱️</span>
+                    <strong style="font-size:1rem;" id="slot-name-label">30-Minute Study Slot (Session 1)</strong>
+                    <span class="badge badge-warning" id="slot-status-badge">In Progress</span>
+                  </div>
+                  <div class="text-secondary" style="font-size:0.8rem; margin-top:0.2rem;" id="slot-subtext">
+                    Content Target: 30 minutes • Automatically marks done when finished
+                  </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:0.5rem;">
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-new-slot" style="font-size:0.8rem;">
+                    + Custom 30-Min Slot
+                  </button>
+                </div>
+              </div>
+
+              <!-- Slot Timer & Content Progress Tracker (Always starts at 00:00) -->
+              <div style="background:var(--bg-card-subtle, rgba(0,0,0,0.03)); padding:0.85rem; border-radius:var(--radius-md, 8px); border:1px solid var(--border-color);">
+                <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:0.4rem; flex-wrap:wrap; gap:0.5rem;">
+                  <div>
+                    <span class="text-secondary" style="font-size:0.75rem; text-transform:uppercase; font-weight:700; letter-spacing:0.5px;">Slot Content Timer</span>
+                    <div style="font-size:1.75rem; font-weight:800; font-variant-numeric:tabular-nums; line-height:1.1; color:var(--text-primary);" id="slot-timer-display">
+                      00:00 <span style="font-size:1rem; font-weight:500; color:var(--text-muted);">/ 30:00</span>
+                    </div>
+                  </div>
+                  <div style="text-align:right;">
+                    <div style="font-size:0.85rem; font-weight:700; color:var(--color-primary, #6366f1);" id="slot-percent-display">
+                      0% Completed
+                    </div>
+                    <div class="text-muted" style="font-size:0.75rem;" id="slot-speed-estimate">
+                      1.0x Speed (~30m real time)
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Slot Content Progress Fill -->
+                <div class="progress-track" style="height:10px; border-radius:5px; margin-bottom:0.4rem;">
+                  <div class="progress-fill" id="slot-progress-fill" style="width:0%; height:100%; border-radius:5px; transition:width 0.2s ease;"></div>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.75rem; color:var(--text-muted);">
+                  <span>Starts at 00:00</span>
+                  <span id="slot-topics-status">0 of 0 topics completed</span>
+                  <span>Target: 30:00 Content</span>
+                </div>
+              </div>
+
+              <!-- Automatic Completion Celebration Alert -->
+              <div id="slot-completed-alert" class="alert alert-success mt-3 hidden" style="margin-bottom:0; display:flex; align-items:center; gap:0.75rem;">
+                <span style="font-size:1.5rem; line-height:1;">🎉</span>
+                <div>
+                  <strong>30-Minute Session Completed!</strong>
+                  <div style="font-size:0.85rem;">
+                    Full 30 minutes of content completed! All topics have been <strong>automatically marked as done</strong>. Next session unlocked.
+                  </div>
                 </div>
               </div>
             </div>

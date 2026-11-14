@@ -228,3 +228,11 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient):
     sub = client.post(f"/api/v1/attempts/{attempt_id}/submit", headers=headers, json={"answers": answers})
     assert sub.status_code == 200
     assert sub.json()["status"] == "submitted"
+
+    # Test automatic 30-minute segment completion and auto-unlock
+    complete_res = client.post(f"/api/v1/videos/{video_id}/segments/1/complete", headers=headers)
+    assert complete_res.status_code == 200
+    comp_data = complete_res.json()
+    assert comp_data["segments"][0]["is_completed"] is True
+    assert comp_data["segments"][0]["completion_percent"] == 100.0
+    assert comp_data["locked_hour"] is None  # Hour 1 unlocked automatically!

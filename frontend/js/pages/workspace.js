@@ -7,6 +7,7 @@ import {
   getTranscript,
   getSegments,
   lockSegmentHour,
+  completeSegment,
   updateVideoPosition,
   getScratchpad,
   saveScratchpad,
@@ -23,6 +24,8 @@ import { showToast } from "../components/toast.js";
 const params = new URLSearchParams(window.location.search);
 const videoId = params.get("video_id");
 
+const SLOT_TARGET_SECONDS = 1800; // 30 minutes of content
+
 let player = null;
 let currentVideo = null;
 let topics = [];
@@ -30,6 +33,23 @@ let selectedTopicId = null;
 let segmentsData = null;
 let lockedHour = null;
 let lastSavedPos = 0;
+
+// 30-Minute Study Slot tracking state
+let activeSlot = {
+  hour: 1,
+  startSeconds: 0,
+  targetDuration: SLOT_TARGET_SECONDS,
+  isCustom: false,
+  isCompleted: false,
+  autoCompleteTriggered: false,
+};
+
+function formatMMSS(seconds) {
+  const total = Math.max(0, Math.floor(seconds || 0));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
 
 function updateLectureProgressBar() {
   const total = topics.length;
@@ -46,6 +66,119 @@ function updateLectureProgressBar() {
   if (label) {
     label.textContent = `${completed} of ${total} topics completed (${pct}%)`;
   }
+}
+
+function updateSlotUI(currentVideoTime = 0) {
+  const timerDisplay = document.getElementById("slot-timer-display");
+  const pctDisplay = document.getElementById("slot-percent-display");
+  const fill = document.getElementById("slot-progress-fill");
+  const badge = document.getElementById("slot-status-badge");
+  const speedEstimate = document.getElementById("slot-speed-estimate");
+  const topicsStatus = document.getElementById("slot-topics-status");
+
+  const startS = activeSlot.startSeconds || 0;
+  const target = activeSlot.targetDuration || SLOT_TARGET_SECONDS;
+  const contentWatched = Math.max(0, Math.min(target, currentVideoTime - startS));
+  const pct = Math.min(100, Math.round((contentWatched / target) * 100));
+
+  if (timerDisplay) {
+    timerDisplay.innerHTML = `${formatMMSS(contentWatched)} <span style="font-size:1rem; font-weight:500; color:var(--text-muted);">/ ${formatMMSS(target)}</span>`;
+  }
+  if (pctDisplay) {
+    pctDisplay.textContent = `${pct}% Completed`;
+  }
+  if (fill) {
+    fill.style.width = `${pct}%`;
+  }
+
+  const speed = player?.getPlaybackRate() || 1.0;
+  if (speedEstimate) {
+    const remSecs = Math.max(0, target - contentWatched);
+    const remRealMins = Math.ceil((remSecs / speed) / 60);
+    speedEstimate.textContent = `${speed}x Speed (~${remRealMins}m real time)`;
+  }
+
+  // Count topics inside this 30-min slot
+  const slotEnd = startS + target;
+  const slotTopics = topics.filter(
+    (top) => Number(top.start_seconds || 0) < slotEnd && Number(top.end_seconds || 0) > startS
+  );
+  const doneTopics = slotTopics.filter((top) => Number(top.completion_percent || 0) >= 99.9);
+  if (topicsStatus) {
+    topicsStatus.textContent = `${doneTopics.length} of ${slotTopics.length} topics completed`;
+  }
+
+  if (activeSlot.isCompleted || pct >= 100) {
+    if (badge) {
+      badge.className = "badge badge-success";
+      badge.textContent = "✓ Completed";
+    }
+  } else {
+    if (badge) {
+      badge.className = "badge badge-warning";
+      badge.textContent = "In Progress";
+    }
+  }
+}
+
+async function triggerAutoSlotCompletion(hour) {
+  if (activeSlot.autoCompleteTriggered) return;
+  activeSlot.autoCompleteTriggered = true;
+  activeSlot.isCompleted = true;
+
+  const startS = activeSlot.startSeconds || 0;
+  const target = activeSlot.targetDuration || SLOT_TARGET_SECONDS;
+  const endS = startS + target;
+
+  // 1. Immediately mark all topics in this slot as 100% complete in-memory
+  topics.forEach((t) => {
+    if (Number(t.start_seconds || 0) < endS && Number(t.end_seconds || 0) > startS) {
+      t.completion_percent = 100;
+      t.completed_manually = false;
+    }
+  });
+  renderTopics();
+
+  // 2. Show celebration completion banner
+  const compAlert = document.getElementById("slot-completed-alert");
+  if (compAlert) compAlert.classList.remove("hidden");
+  showToast("🎉 30-Minute Study Session Completed! Automatically marked as done.", "success");
+
+  // 3. Notify backend atomic segment completion
+  try {
+    if (hour) {
+      const updated = await completeSegment(videoId, hour);
+      segmentsData = updated;
+      const activeSeg = (updated.segments || []).find((x) => x.hour === updated.locked_hour);
+      applyStrictFocusLock(updated.locked_hour || null, activeSeg);
+      renderSegments();
+    }
+  } catch (err) {
+    console.error("Auto completion sync:", err);
+  }
+
+  // 4. Update UI to 100%
+  updateSlotUI(endS);
+}
+
+function syncActiveSlotToSession(hour, seg) {
+  activeSlot.hour = hour || 1;
+  activeSlot.startSeconds = seg ? Number(seg.start_seconds || 0) : ((hour - 1) * SLOT_TARGET_SECONDS);
+  activeSlot.targetDuration = SLOT_TARGET_SECONDS;
+  activeSlot.isCustom = false;
+  activeSlot.isCompleted = Boolean(seg?.is_completed);
+  activeSlot.autoCompleteTriggered = Boolean(seg?.is_completed);
+
+  const nameEl = document.getElementById("slot-name-label");
+  if (nameEl) nameEl.textContent = `30-Minute Study Slot (Session ${hour || 1})`;
+  const compAlert = document.getElementById("slot-completed-alert");
+  if (compAlert) {
+    if (seg?.is_completed) compAlert.classList.remove("hidden");
+    else compAlert.classList.add("hidden");
+  }
+
+  const curT = player?.getCurrentTime() || activeSlot.startSeconds;
+  updateSlotUI(curT);
 }
 
 function applyStrictFocusLock(hourNum, seg) {
@@ -120,6 +253,7 @@ function renderSegments() {
         segmentsData = res;
         const activeSeg = (res.segments || []).find((x) => x.hour === res.locked_hour);
         applyStrictFocusLock(res.locked_hour || null, activeSeg);
+        syncActiveSlotToSession(hour, activeSeg);
         if (activeSeg) player?.seekTo(activeSeg.start_seconds);
         renderSegments();
         showToast(`Locked to 30-min Session ${hour} focus session.`);
@@ -201,6 +335,7 @@ async function refreshSegments() {
     segmentsData = await getSegments(videoId, true);
     const activeSeg = (segmentsData.segments || []).find((x) => x.hour === segmentsData.locked_hour);
     applyStrictFocusLock(segmentsData.locked_hour || null, activeSeg);
+    syncActiveSlotToSession(segmentsData.locked_hour || 1, activeSeg);
     renderSegments();
     updateLectureProgressBar();
   } catch {
@@ -242,10 +377,24 @@ async function init() {
       viewportEl: document.getElementById("player-viewport"),
       video: currentVideo,
       startSeconds: currentVideo.last_position_seconds || 0,
+      playbackRate: 1.0,
       onTimeUpdate: async (t) => {
         document.getElementById("ws-video-time").textContent = formatTimestamp(t);
 
-        // Auto-mark topic as completed when video plays through it
+        // Update 30-minute slot timer & content progress
+        updateSlotUI(t);
+
+        // Smart Content Completion: Check if 30 minutes of content was watched
+        const slotEnd = activeSlot.startSeconds + activeSlot.targetDuration;
+        const slotElapsed = Math.max(0, t - activeSlot.startSeconds);
+        if (
+          !activeSlot.autoCompleteTriggered &&
+          (slotElapsed >= (activeSlot.targetDuration - 2) || t >= (slotEnd - 2))
+        ) {
+          await triggerAutoSlotCompletion(activeSlot.hour);
+        }
+
+        // Auto-mark individual topic as completed when video plays through it
         const matched = topics.find((x) => t >= (x.start_seconds || 0) && t <= (x.end_seconds || 0));
         if (matched && t >= ((matched.end_seconds || 0) - 3) && Number(matched.completion_percent || 0) < 100) {
           matched.completion_percent = 100;
@@ -303,6 +452,34 @@ async function init() {
   } catch (err) {
     showToast(err.message || "Failed to load workspace.", "error");
   }
+
+  // Playback Speed Selector listener (0.75x, 1x, 1.25x, 1.5x, 1.75x, 2x)
+  document.getElementById("player-speed-select")?.addEventListener("change", (e) => {
+    const rate = Number(e.target.value);
+    player?.setPlaybackRate(rate);
+    const curT = player?.getCurrentTime() || 0;
+    updateSlotUI(curT);
+    showToast(`Playback speed set to ${rate}x`);
+  });
+
+  // Custom 30-Min Slot Creator (always starts timer from 00:00)
+  document.getElementById("btn-new-slot")?.addEventListener("click", () => {
+    const curT = Math.floor(player?.getCurrentTime() || 0);
+    activeSlot.hour = null;
+    activeSlot.startSeconds = curT;
+    activeSlot.targetDuration = SLOT_TARGET_SECONDS;
+    activeSlot.isCustom = true;
+    activeSlot.isCompleted = false;
+    activeSlot.autoCompleteTriggered = false;
+
+    const nameEl = document.getElementById("slot-name-label");
+    if (nameEl) nameEl.textContent = `Custom 30-Min Slot (from ${formatTimestamp(curT)})`;
+    const compAlert = document.getElementById("slot-completed-alert");
+    if (compAlert) compAlert.classList.add("hidden");
+
+    updateSlotUI(curT);
+    showToast(`New 30-minute study slot started from ${formatTimestamp(curT)}! Timer starts from 00:00.`);
+  });
 
   document.getElementById("btn-fullscreen")?.addEventListener("click", () => player?.requestFullscreen());
 
@@ -366,7 +543,7 @@ async function init() {
 
   document.getElementById("btn-start-quiz")?.addEventListener("click", async () => {
     if (lockedHour) {
-      showToast(`Complete locked Hour ${lockedHour} before starting the full quiz.`, "warning");
+      showToast(`Complete locked Session ${lockedHour} before starting the full quiz.`, "warning");
       return;
     }
     try {
@@ -379,4 +556,3 @@ async function init() {
 }
 
 init();
-

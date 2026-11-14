@@ -569,6 +569,57 @@ async def lock_segment(
     return await build_segments_payload(db, video, user.id)
 
 
+@router.post("/videos/{video_id}/segments/{hour}/complete")
+async def complete_segment(
+    video_id: str,
+    hour: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user.id))
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+
+    from app.services.segment_service import SEGMENT_SECONDS
+    start_s = (hour - 1) * SEGMENT_SECONDS
+    end_s = hour * SEGMENT_SECONDS
+
+    topics = (
+        await db.execute(
+            select(Topic).where(
+                Topic.video_id == video.id,
+                Topic.start_seconds < end_s,
+                Topic.end_seconds > start_s,
+            )
+        )
+    ).scalars().all()
+
+    for t in topics:
+        prog = (
+            await db.execute(
+                select(TopicProgress).where(
+                    TopicProgress.user_id == user.id,
+                    TopicProgress.topic_id == t.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not prog:
+            prog = TopicProgress(user_id=user.id, topic_id=t.id)
+            db.add(prog)
+        prog.completion_percent = 100.0
+        prog.completed_manually = False
+        prog.watched_seconds = int((t.end_seconds or 0) - (t.start_seconds or 0))
+        prog.last_position_seconds = int(t.end_seconds or 0)
+
+    if video.locked_hour == hour:
+        video.locked_hour = None
+
+    await db.commit()
+    return await build_segments_payload(db, video, user.id)
+
+
 @router.get("/videos/{video_id}/scratchpad")
 async def get_scratchpad(video_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     video = (

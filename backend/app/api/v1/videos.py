@@ -127,6 +127,7 @@ async def get_dashboard(user: User = Depends(get_current_user), db: AsyncSession
     )
 
     video_mastery = []
+    v_prog_stats = {}
     v_subset = videos[:8]
     if v_subset:
         v_ids = [v.id for v in v_subset]
@@ -152,7 +153,6 @@ async def get_dashboard(user: User = Depends(get_current_user), db: AsyncSession
         for t in all_topics:
             topics_by_vid.setdefault(t.video_id, []).append(t)
 
-        v_prog_stats = {}
         for v in v_subset:
             v_topics = topics_by_vid.get(v.id, [])
             if v_topics:

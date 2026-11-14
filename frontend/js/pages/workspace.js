@@ -31,6 +31,23 @@ let segmentsData = null;
 let lockedHour = null;
 let lastSavedPos = 0;
 
+function updateLectureProgressBar() {
+  const total = topics.length;
+  const fill = document.getElementById("lecture-progress-fill");
+  const label = document.getElementById("lecture-progress-label");
+  if (!total) {
+    if (fill) fill.style.width = "0%";
+    if (label) label.textContent = "0 of 0 topics completed (0%)";
+    return;
+  }
+  const completed = topics.filter((t) => Number(t.completion_percent || 0) >= 99.9).length;
+  const pct = Math.round((completed / total) * 100);
+  if (fill) fill.style.width = `${pct}%`;
+  if (label) {
+    label.textContent = `${completed} of ${total} topics completed (${pct}%)`;
+  }
+}
+
 function applyStrictFocusLock(hourNum, seg) {
   lockedHour = hourNum;
   const isLocked = Boolean(hourNum);
@@ -39,8 +56,15 @@ function applyStrictFocusLock(hourNum, seg) {
   const banner = document.getElementById("focus-lock-banner");
   if (isLocked && seg) {
     banner.classList.remove("hidden");
-    document.getElementById("locked-hour-num").textContent = String(hourNum);
-    document.getElementById("locked-hour-progress").textContent = `${Math.round(seg.completion_percent || 0)}% complete`;
+    const numEl = document.getElementById("locked-hour-num");
+    if (numEl) numEl.textContent = String(hourNum);
+    const total = seg.topic_count || 0;
+    const completed = seg.completed_topic_count ?? (Math.round((seg.completion_percent || 0) * total / 100));
+    const pct = Math.round(seg.completion_percent || 0);
+    const progEl = document.getElementById("locked-hour-progress");
+    if (progEl) {
+      progEl.textContent = total > 0 ? `${completed}/${total} topics (${pct}%)` : `${pct}% complete`;
+    }
     player?.setBounds(seg.start_seconds ?? 0, seg.end_seconds ?? null);
   } else {
     banner.classList.add("hidden");
@@ -59,7 +83,7 @@ window.history.pushState(null, "", window.location.href);
 window.addEventListener("popstate", () => {
   if (lockedHour) {
     window.history.pushState(null, "", window.location.href);
-    showToast(`Hour ${lockedHour} Focus Lock is active. Complete its topics first.`, "warning");
+    showToast(`Session ${lockedHour} (30 Mins) Focus Lock is active. Complete its topics first.`, "warning");
   }
 });
 
@@ -67,16 +91,19 @@ function renderSegments() {
   const strip = document.getElementById("segment-strip");
   const segments = segmentsData?.segments || [];
   if (!segments.length) {
-    strip.innerHTML = `<span class="text-muted">Segments appear once processing finishes.</span>`;
+    strip.innerHTML = `<span class="text-muted">Study sessions appear once processing finishes.</span>`;
     return;
   }
 
   strip.innerHTML = segments
     .map((s) => {
       const isLocked = lockedHour === s.hour;
+      const isDone = Boolean(s.is_completed);
+      const total = s.topic_count || 0;
+      const completed = s.completed_topic_count ?? (isDone ? total : Math.round((s.completion_percent || 0) * total / 100));
       return `
-        <button type="button" class="segment-pill ${isLocked ? "locked active" : ""}" data-hour="${s.hour}">
-          ${isLocked ? "🔒 " : ""}Hour ${s.hour} (${formatTimestamp(s.start_seconds)} – ${formatTimestamp(s.end_seconds)})
+        <button type="button" class="segment-pill ${isLocked ? "locked active" : isDone ? "completed" : ""}" data-hour="${s.hour}">
+          ${isLocked ? "🔒 " : isDone ? "✓ " : ""}Session ${s.hour} (${formatTimestamp(s.start_seconds)} – ${formatTimestamp(s.end_seconds)}) • ${completed}/${total} topics
         </button>`;
     })
     .join("");
@@ -85,7 +112,7 @@ function renderSegments() {
     btn.addEventListener("click", async () => {
       const hour = Number(btn.getAttribute("data-hour"));
       if (lockedHour && lockedHour !== hour) {
-        showToast(`Complete locked Hour ${lockedHour} before switching segments.`, "warning");
+        showToast(`Complete locked Session ${lockedHour} topics before switching sessions.`, "warning");
         return;
       }
       try {
@@ -95,9 +122,9 @@ function renderSegments() {
         applyStrictFocusLock(res.locked_hour || null, activeSeg);
         if (activeSeg) player?.seekTo(activeSeg.start_seconds);
         renderSegments();
-        showToast(`Locked to Hour ${hour} focus session.`);
+        showToast(`Locked to 30-min Session ${hour} focus session.`);
       } catch (err) {
-        showToast(err.message || "Could not lock segment.", "error");
+        showToast(err.message || "Could not lock session.", "error");
       }
     });
   });
@@ -107,6 +134,7 @@ function renderTopics() {
   const host = document.getElementById("topics-list");
   if (!topics.length) {
     host.innerHTML = `<p class="text-muted">No topics extracted yet.</p>`;
+    updateLectureProgressBar();
     return;
   }
   if (!selectedTopicId) selectedTopicId = topics[0].id;
@@ -131,6 +159,8 @@ function renderTopics() {
         </div>`;
     })
     .join("");
+
+  updateLectureProgressBar();
 
   host.querySelectorAll("[data-topic-id]").forEach((card) => {
     card.addEventListener("click", (e) => {
@@ -158,7 +188,7 @@ function renderTopics() {
         topic.completed_manually = true;
         renderTopics();
         await refreshSegments();
-        showToast("Topic marked complete!");
+        showToast("Topic marked complete! Lecture progress updated.");
       } catch (err) {
         showToast(err.message || "Failed to update topic progress.", "error");
       }
@@ -172,6 +202,7 @@ async function refreshSegments() {
     const activeSeg = (segmentsData.segments || []).find((x) => x.hour === segmentsData.locked_hour);
     applyStrictFocusLock(segmentsData.locked_hour || null, activeSeg);
     renderSegments();
+    updateLectureProgressBar();
   } catch {
     // Non-fatal if video still processing
   }
@@ -213,6 +244,23 @@ async function init() {
       startSeconds: currentVideo.last_position_seconds || 0,
       onTimeUpdate: async (t) => {
         document.getElementById("ws-video-time").textContent = formatTimestamp(t);
+
+        // Auto-mark topic as completed when video plays through it
+        const matched = topics.find((x) => t >= (x.start_seconds || 0) && t <= (x.end_seconds || 0));
+        if (matched && t >= ((matched.end_seconds || 0) - 3) && Number(matched.completion_percent || 0) < 100) {
+          matched.completion_percent = 100;
+          renderTopics();
+          try {
+            await updateTopicProgress(matched.id, {
+              watched_seconds: Math.floor((matched.end_seconds || 0) - (matched.start_seconds || 0)),
+              completion_percent: 100,
+              completed_manually: false,
+              last_position_seconds: Math.floor(t),
+            });
+            await refreshSegments();
+          } catch {}
+        }
+
         if (Math.abs(t - lastSavedPos) >= 10) {
           lastSavedPos = t;
           try {

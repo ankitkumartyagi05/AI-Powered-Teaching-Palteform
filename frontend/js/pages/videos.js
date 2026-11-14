@@ -35,8 +35,19 @@ function renderVideos(filter = "") {
         <span class="text-muted" style="font-size:0.78rem;">${formatDuration(v.duration_seconds)}</span>
       </div>
       <h3 style="font-size:1.05rem;">${escapeHtml(v.title)}</h3>
-      <p class="text-muted" style="font-size:0.8rem;">Added ${formatDate(v.created_at)} • ${escapeHtml(v.source_type)}</p>
-      <div style="display:flex; gap:0.5rem; margin-top:0.85rem;">
+      <p class="text-muted" style="font-size:0.8rem; margin-bottom:0.5rem;">Added ${formatDate(v.created_at)} • ${escapeHtml(v.source_type)}</p>
+      ${v.total_topics ? `
+        <div style="margin:0.5rem 0 0.85rem 0;">
+          <div style="display:flex; justify-content:space-between; font-size:0.75rem; margin-bottom:0.25rem;">
+            <span class="text-secondary">Topics Progress</span>
+            <span style="font-weight:600;">${v.completed_topics}/${v.total_topics} (${Math.round(v.progress_percent || 0)}%)</span>
+          </div>
+          <div class="progress-track" style="height:6px;">
+            <div class="progress-fill" style="width:${Math.round(v.progress_percent || 0)}%;"></div>
+          </div>
+        </div>
+      ` : ""}
+      <div style="display:flex; gap:0.5rem; margin-top:0.5rem;">
         <a class="btn btn-primary btn-sm" style="flex:1;" href="${resolveFrontendUrl(`pages/workspace.html?video_id=${encodeURIComponent(v.id)}`)}">Study</a>
         <button type="button" class="btn btn-danger btn-sm" data-delete-video="${escapeHtml(v.id)}">Delete</button>
       </div>

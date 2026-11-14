@@ -152,13 +152,33 @@ async def get_dashboard(user: User = Depends(get_current_user), db: AsyncSession
         for t in all_topics:
             topics_by_vid.setdefault(t.video_id, []).append(t)
 
+        v_prog_stats = {}
         for v in v_subset:
             v_topics = topics_by_vid.get(v.id, [])
             if v_topics:
-                pct = round(sum(pmap.get(t.id, 0.0) for t in v_topics) / len(v_topics), 1)
+                completed_count = sum(1 for t in v_topics if pmap.get(t.id, 0.0) >= 99.9)
+                pct = round((completed_count / len(v_topics)) * 100, 1)
             else:
+                completed_count = 0
                 pct = 0.0
-            video_mastery.append({"video_id": v.id, "title": v.title, "mastery_percent": pct})
+            v_prog_stats[v.id] = {
+                "completed_topics": completed_count,
+                "total_topics": len(v_topics),
+                "progress_percent": pct,
+            }
+            video_mastery.append({
+                "video_id": v.id,
+                "title": v.title,
+                "completed_topics": completed_count,
+                "total_topics": len(v_topics),
+                "mastery_percent": pct,
+            })
+
+    def _enrich_video(v):
+        d = _video_dict(v)
+        p = v_prog_stats.get(v.id, {"completed_topics": 0, "total_topics": 0, "progress_percent": 0.0})
+        d.update(p)
+        return d
 
     return {
         "stats": {
@@ -168,8 +188,8 @@ async def get_dashboard(user: User = Depends(get_current_user), db: AsyncSession
             "total_topics_studied": studied_count,
             "overall_quiz_average": avg_score,
         },
-        "continue_learning": [_video_dict(v) for v in videos[:5]],
-        "recent_videos": [_video_dict(v) for v in videos[:8]],
+        "continue_learning": [_enrich_video(v) for v in videos[:5]],
+        "recent_videos": [_enrich_video(v) for v in videos[:8]],
         "weak_topics": [],
         "recent_activity": [
             {"title": f"Studied {v.title}", "timestamp": v.updated_at} for v in videos[:5]
@@ -204,7 +224,51 @@ async def list_videos(
             select(func.count()).select_from(Video).where(Video.user_id == user.id, Video.deleted_at.is_(None))
         )
     ).scalar_one()
-    return {"items": [_video_dict(v) for v in rows], "total": total}
+
+    row_ids = [v.id for v in rows]
+    row_stats = {}
+    if row_ids:
+        all_topics = (
+            await db.execute(select(Topic).where(Topic.video_id.in_(row_ids)))
+        ).scalars().all()
+        t_ids = [t.id for t in all_topics]
+        pmap = {}
+        if t_ids:
+            all_progs = (
+                await db.execute(
+                    select(TopicProgress).where(
+                        TopicProgress.user_id == user.id,
+                        TopicProgress.topic_id.in_(t_ids),
+                    )
+                )
+            ).scalars().all()
+            pmap = {p.topic_id: float(p.completion_percent) for p in all_progs}
+
+        topics_by_vid = {}
+        for t in all_topics:
+            topics_by_vid.setdefault(t.video_id, []).append(t)
+
+        for v in rows:
+            v_topics = topics_by_vid.get(v.id, [])
+            if v_topics:
+                completed = sum(1 for t in v_topics if pmap.get(t.id, 0.0) >= 99.9)
+                pct = round((completed / len(v_topics)) * 100, 1)
+            else:
+                completed = 0
+                pct = 0.0
+            row_stats[v.id] = {
+                "completed_topics": completed,
+                "total_topics": len(v_topics),
+                "progress_percent": pct,
+            }
+
+    items = []
+    for v in rows:
+        vd = _video_dict(v)
+        vd.update(row_stats.get(v.id, {"completed_topics": 0, "total_topics": 0, "progress_percent": 0.0}))
+        items.append(vd)
+
+    return {"items": items, "total": total}
 
 
 @router.post("/videos/youtube", status_code=status.HTTP_201_CREATED)

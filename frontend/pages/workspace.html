@@ -18,12 +18,12 @@
       <main class="app-content">
         <div id="focus-lock-banner" class="focus-lock-banner hidden">
           <div>
-            <strong>🔒 Focus Lock Active — Hour <span id="locked-hour-num">1</span></strong>
+            <strong>🔒 Focus Lock Active — 30-Min Session <span id="locked-hour-num">1</span></strong>
             <div class="text-secondary" style="font-size:0.85rem;">
-              Complete all topics in this 1-hour segment to unlock navigation and the next hour.
+              Complete all topics in this 30-minute session to unlock navigation and the next session.
             </div>
           </div>
-          <span class="badge badge-warning" id="locked-hour-progress">0% complete</span>
+          <span class="badge badge-warning" id="locked-hour-progress">0/0 topics (0%)</span>
         </div>
 
         <div class="workspace-grid">
@@ -46,9 +46,21 @@
 
             <div class="card mt-3">
               <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-                <h3 style="margin:0; font-size:1rem;">1-Hour Lecture Segments</h3>
-                <span class="text-muted" style="font-size:0.8rem;">Starts at 00:00:00 • Hour 1 auto-locked</span>
+                <h3 style="margin:0; font-size:1rem;">30-Minute Study Sessions</h3>
+                <span class="text-muted" style="font-size:0.8rem;">30-min blocks • Session 1 auto-locked</span>
               </div>
+              
+              <!-- Lecture Progress Bar counted by completed topics -->
+              <div class="mt-2 mb-3" style="background:var(--bg-card-subtle, rgba(0,0,0,0.03)); padding:0.75rem; border-radius:var(--radius-md, 8px); border:1px solid var(--border-color);">
+                <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.85rem; margin-bottom:0.35rem;">
+                  <strong style="color:var(--text-primary);">Overall Lecture Progress</strong>
+                  <span id="lecture-progress-label" style="font-weight:600; color:var(--color-primary, #6366f1);">0 of 0 topics completed (0%)</span>
+                </div>
+                <div class="progress-track" style="height:8px; border-radius:4px;">
+                  <div class="progress-fill" id="lecture-progress-fill" style="width:0%; height:100%; border-radius:4px; transition:width 0.3s ease;"></div>
+                </div>
+              </div>
+
               <div id="segment-strip" class="segment-strip"></div>
             </div>
           </section>

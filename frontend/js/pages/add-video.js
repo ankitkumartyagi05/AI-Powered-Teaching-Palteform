@@ -39,7 +39,7 @@ function showSuccessCard({ title, videoId, count, isPlaylist = false }) {
   } else {
     if (titleEl) titleEl.textContent = `🎉 Lecture Ready: ${title || "Lecture"}`;
     if (descEl) {
-      descEl.textContent = `All AI topics, transcripts, 1-hour focus segments, diagrams, and notes are generated and ready for your session.`;
+      descEl.textContent = `All AI topics, transcripts, 30-minute focus sessions, diagrams, and notes are generated and ready for your session.`;
     }
   }
 

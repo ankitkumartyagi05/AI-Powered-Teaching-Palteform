@@ -35,11 +35,21 @@ async function init() {
         .map(
           (v) => `
         <div class="topic-item" style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
-          <div>
+          <div style="flex:1; min-width:220px;">
             <div style="font-weight:700;">${escapeHtml(v.title)}</div>
-            <div class="text-muted" style="font-size:0.8rem;">
+            <div class="text-muted" style="font-size:0.8rem; margin-bottom:0.4rem;">
               ${escapeHtml(v.processing_status)} • ${formatDuration(v.duration_seconds)}
             </div>
+            ${v.total_topics ? `
+              <div style="display:flex; align-items:center; gap:0.6rem; font-size:0.8rem;">
+                <div class="progress-track" style="flex:1; height:6px; margin:0;">
+                  <div class="progress-fill" style="width:${Math.round(v.progress_percent || 0)}%;"></div>
+                </div>
+                <span class="text-secondary" style="white-space:nowrap; font-weight:600;">
+                  ${v.completed_topics}/${v.total_topics} topics (${Math.round(v.progress_percent || 0)}%)
+                </span>
+              </div>
+            ` : ""}
           </div>
           <a class="btn btn-primary btn-sm" href="${resolveFrontendUrl(`pages/workspace.html?video_id=${encodeURIComponent(v.id)}`)}">Open Workspace</a>
         </div>`

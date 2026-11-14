@@ -85,17 +85,20 @@ export function mountAppShell({ activeNav = "", pageTitle = "PathZeo Learning" }
   if (topbarHost) {
     topbarHost.className = "app-topbar";
     topbarHost.innerHTML = `
-      <div style="display:flex; align-items:center; gap:0.75rem;">
-        <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Open menu">☰</button>
-        <h2 style="margin:0; font-size:1.1rem; font-weight:700;">${escapeHtml(pageTitle)}</h2>
+      <div class="topbar-left">
+        <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Open navigation menu">☰</button>
+        <h2 class="topbar-title">${escapeHtml(pageTitle)}</h2>
       </div>
-      <div style="display:flex; align-items:center; gap:0.65rem;">
-        <span class="badge badge-muted" style="font-size:0.72rem; display:inline-flex; align-items:center; gap:0.35rem;" title="Automatic 5-minute inactivity security active">
-          <span style="width:6px; height:6px; border-radius:50%; background:var(--color-success); display:inline-block;"></span>
-          Session Active
+      <div class="topbar-right">
+        <span class="badge badge-muted topbar-session-badge" title="Automatic 5-minute inactivity security active">
+          <span class="status-pulse-dot"></span>
+          <span class="topbar-session-text">Session Active</span>
         </span>
-        <button type="button" class="btn btn-ghost btn-sm" data-theme-toggle title="Toggle light/dark theme"></button>
-        <a class="btn btn-primary btn-sm" data-exit-nav href="${resolveFrontendUrl("pages/add-video.html")}">+ Add Lecture</a>
+        <button type="button" class="btn btn-ghost btn-sm topbar-theme-btn" data-theme-toggle title="Toggle light/dark theme"></button>
+        <a class="btn btn-primary btn-sm topbar-action-btn" data-exit-nav href="${resolveFrontendUrl("pages/add-video.html")}">
+          <span class="btn-text-full">+ Add Lecture</span>
+          <span class="btn-text-short">+ Add</span>
+        </a>
       </div>
     `;
 
@@ -119,15 +122,33 @@ export function mountAppShell({ activeNav = "", pageTitle = "PathZeo Learning" }
     document.body.appendChild(backdrop);
   }
 
+  const closeSidebar = () => {
+    if (sidebarHost) sidebarHost.classList.remove("open");
+    if (backdrop) backdrop.classList.remove("open");
+  };
+
   const menuBtn = document.getElementById("mobile-menu-btn");
   if (menuBtn && sidebarHost) {
     menuBtn.addEventListener("click", () => {
       sidebarHost.classList.toggle("open");
       backdrop.classList.toggle("open");
     });
-    backdrop.addEventListener("click", () => {
-      sidebarHost.classList.remove("open");
-      backdrop.classList.remove("open");
+    backdrop.addEventListener("click", closeSidebar);
+
+    // Auto-close drawer on link click in mobile view
+    sidebarHost.querySelectorAll(".sidebar-link").forEach((link) => {
+      link.addEventListener("click", () => {
+        if (window.innerWidth <= 768) {
+          closeSidebar();
+        }
+      });
+    });
+
+    // Close on Escape key
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && sidebarHost.classList.contains("open")) {
+        closeSidebar();
+      }
     });
   }
 

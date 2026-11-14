@@ -35,7 +35,7 @@ async function init() {
         ${(q.options || [])
           .map(
             (opt) => `
-          <label style="display:flex; align-items:center; gap:0.55rem; padding:0.4rem 0; cursor:pointer;">
+          <label class="quiz-option-label">
             <input type="radio" name="q_${escapeHtml(q.id)}" value="${escapeHtml(opt.id)}" required />
             <span>${escapeHtml(opt.option_text)}</span>
           </label>`

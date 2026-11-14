@@ -16,7 +16,7 @@ export function mountPublicNavbar(containerId = "site-navbar") {
   if (authed) {
     initInactivityTracker();
   }
-  const logoSrc = resolveFrontendUrl(getTheme() === "dark" ? "assets/logo-dark.svg" : "assets/logo.svg");
+  const logoSrc = resolveFrontendUrl("assets/logo.svg");
   const dashboardHref = resolveFrontendUrl(isAdmin() ? "pages/admin.html" : "pages/dashboard.html");
 
   host.innerHTML = `
@@ -31,7 +31,6 @@ export function mountPublicNavbar(containerId = "site-navbar") {
           <a href="${resolveFrontendUrl("index.html")}#contact">Feedback & Support</a>
         </nav>
         <div class="navbar-actions">
-          <button type="button" class="btn btn-ghost btn-sm" data-theme-toggle title="Toggle theme"></button>
           ${
             authed
               ? `<a class="btn btn-primary btn-sm" href="${dashboardHref}">Dashboard</a>
@@ -45,10 +44,6 @@ export function mountPublicNavbar(containerId = "site-navbar") {
   `;
 
   initTheme();
-  const themeBtn = host.querySelector("[data-theme-toggle]");
-  if (themeBtn) {
-    themeBtn.addEventListener("click", () => toggleTheme());
-  }
   const logoutBtn = host.querySelector("#nav-logout-btn");
   if (logoutBtn) {
     logoutBtn.addEventListener("click", async () => {

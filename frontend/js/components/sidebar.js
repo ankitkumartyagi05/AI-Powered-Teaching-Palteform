@@ -63,7 +63,7 @@ export function mountAppShell({ activeNav = "", pageTitle = "PathZeo Learning" }
 
   const user = getUserProfile() || { display_name: "Learner", role: "student" };
   const isAdminUser = user.role === "admin";
-  const logoSrc = resolveFrontendUrl(getTheme() === "dark" ? "assets/logo-dark.svg" : "assets/logo.svg");
+  const logoSrc = resolveFrontendUrl("assets/logo.svg");
 
   const navItems = [
     { key: "dashboard", label: "Dashboard", href: "pages/dashboard.html", icon: "🏠" },
@@ -128,7 +128,6 @@ export function mountAppShell({ activeNav = "", pageTitle = "PathZeo Learning" }
           <span class="status-pulse-dot"></span>
           <span class="topbar-session-text">Session Active</span>
         </span>
-        <button type="button" class="btn btn-ghost btn-sm topbar-theme-btn" data-theme-toggle title="Toggle light/dark theme"></button>
         <a class="btn btn-primary btn-sm topbar-action-btn" data-exit-nav href="${resolveFrontendUrl("pages/add-video.html")}">
           <span class="btn-text-full">+ Add Lecture</span>
           <span class="btn-text-short">+ Add</span>
@@ -140,15 +139,6 @@ export function mountAppShell({ activeNav = "", pageTitle = "PathZeo Learning" }
     `;
 
     initTheme();
-    const topbarThemeBtn = topbarHost.querySelector("[data-theme-toggle]");
-    if (topbarThemeBtn) {
-      topbarThemeBtn.addEventListener("click", () => {
-        const next = toggleTheme();
-        try {
-          updateProfile({ preferred_theme: next });
-        } catch {}
-      });
-    }
   }
 
   let backdrop = document.getElementById("sidebar-backdrop");

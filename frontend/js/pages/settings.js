@@ -11,14 +11,15 @@ async function init() {
   if (!user) return;
   mountAppShell({ activeNav: "settings", pageTitle: "Settings" });
 
-  const themeSel = document.getElementById("settings-theme");
-  themeSel.value = user.preferred_theme || getTheme();
+  const focusMode = document.getElementById("settings-focus-mode");
+  if (focusMode) {
+    focusMode.value = window.localStorage.getItem("pz_focus_mode") || "session30";
+  }
 
-  document.getElementById("settings-save-btn")?.addEventListener("click", async () => {
-    const theme = applyTheme(themeSel.value);
-    try {
-      await updateProfile({ preferred_theme: theme });
-    } catch {}
+  document.getElementById("settings-save-btn")?.addEventListener("click", () => {
+    if (focusMode) {
+      window.localStorage.setItem("pz_focus_mode", focusMode.value);
+    }
     showToast("Preferences saved!");
   });
 

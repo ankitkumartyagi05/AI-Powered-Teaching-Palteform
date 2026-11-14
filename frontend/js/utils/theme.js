@@ -3,37 +3,32 @@ import { resolveFrontendUrl } from "./paths.js";
 const THEME_KEY = "vidyora_theme";
 
 export function getTheme() {
-  const saved = window.localStorage.getItem(THEME_KEY);
-  if (saved === "dark" || saved === "light") return saved;
-  return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
+  return "light";
 }
 
-export function applyTheme(theme) {
-  const next = theme === "dark" ? "dark" : "light";
-  document.documentElement.setAttribute("data-theme", next);
-  window.localStorage.setItem(THEME_KEY, next);
+export function applyTheme() {
+  document.documentElement.setAttribute("data-theme", "light");
+  try {
+    window.localStorage.setItem(THEME_KEY, "light");
+  } catch {}
 
   document.querySelectorAll("[data-brand-logo]").forEach((img) => {
-    img.src = resolveFrontendUrl(next === "dark" ? "assets/logo-dark.svg" : "assets/logo.svg");
+    img.src = resolveFrontendUrl("assets/logo.svg");
   });
 
+  // Remove any legacy theme toggle buttons
   document.querySelectorAll("[data-theme-toggle]").forEach((btn) => {
-    btn.textContent = next === "dark" ? "☀️" : "🌙";
-    btn.setAttribute("aria-label", next === "dark" ? "Switch to light mode" : "Switch to dark mode");
-    btn.title = next === "dark" ? "Light mode" : "Dark mode";
+    btn.remove();
   });
 
-  window.dispatchEvent(new CustomEvent("vidyora:themechange", { detail: { theme: next } }));
-  return next;
+  window.dispatchEvent(new CustomEvent("vidyora:themechange", { detail: { theme: "light" } }));
+  return "light";
 }
 
 export function toggleTheme() {
-  return applyTheme(getTheme() === "dark" ? "light" : "dark");
+  return applyTheme();
 }
 
 export function initTheme() {
-  return applyTheme(getTheme());
+  return applyTheme();
 }
-

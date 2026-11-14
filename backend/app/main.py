@@ -76,7 +76,7 @@ async def security_headers_middleware(request: Request, call_next):
         "default-src 'self'; "
         "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://www.youtube.com https://s.ytimg.com; "
         "style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: blob: https://*.ytimg.com https://i.ytimg.com https://images.unsplash.com; "
+        "img-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https://*.ytimg.com https://i.ytimg.com https://images.unsplash.com; "
         "font-src 'self' data:; "
         "connect-src 'self' https://vidyora.pages.dev http://localhost:* http://127.0.0.1:*; "
         "media-src 'self' blob: data:; "

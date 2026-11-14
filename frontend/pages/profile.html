@@ -19,12 +19,15 @@
         <div class="dashboard-grid" style="margin-top:0;">
           <section class="card">
             <h3>Profile Photo &amp; Details</h3>
-            <div style="display:flex; align-items:center; gap:1rem; margin:1rem 0 1.25rem; flex-wrap:wrap;">
-              <div id="prof-avatar-box" class="avatar-preview">?</div>
-              <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-                <label class="btn btn-secondary btn-sm" for="prof-photo-input">Upload Photo</label>
-                <input id="prof-photo-input" type="file" accept="image/*" class="sr-only" />
-                <button type="button" class="btn btn-danger btn-sm hidden" id="prof-photo-delete">Remove Photo</button>
+            <div style="display:flex; align-items:center; gap:1.25rem; margin:1rem 0 1.25rem; flex-wrap:wrap;">
+              <div id="prof-avatar-box" class="avatar-preview" style="position:relative; overflow:hidden; width:84px; height:84px; border-radius:50%; flex-shrink:0;">?</div>
+              <div>
+                <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.35rem;">
+                  <label class="btn btn-secondary btn-sm" for="prof-photo-input">📸 Upload Photo</label>
+                  <input id="prof-photo-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/*" class="sr-only" />
+                  <button type="button" class="btn btn-danger btn-sm hidden" id="prof-photo-delete">Remove Photo</button>
+                </div>
+                <div class="text-muted" style="font-size:0.75rem;">JPG, PNG, WEBP, GIF (Max 5 MB)</div>
               </div>
             </div>
 

@@ -1,3 +1,4 @@
+import mimetypes
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -325,10 +326,13 @@ async def upload_photo(
 ):
     # Strict extension check against double extension and path traversal
     clean_filename = (file.filename or "").lower()
-    allowed_exts = {".png", ".jpg", ".jpeg", ".webp"}
+    allowed_exts = {".png", ".jpg", ".jpeg", ".webp", ".jfif", ".gif", ".bmp"}
     ext = Path(clean_filename).suffix
     if ext not in allowed_exts:
-        raise HTTPException(status_code=400, detail="Invalid file format. Allowed extensions: .png, .jpg, .jpeg, .webp")
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid file format. Allowed extensions: .png, .jpg, .jpeg, .webp, .jfif, .gif, .bmp",
+        )
     if not (file.content_type or "").startswith("image/"):
         raise HTTPException(status_code=400, detail="Only verified image content-types are supported.")
     
@@ -342,7 +346,9 @@ async def upload_photo(
     is_png = data.startswith(b"\x89PNG\r\n\x1a\n")
     is_jpg = data.startswith(b"\xff\xd8\xff")
     is_webp = data.startswith(b"RIFF") and b"WEBP" in data[:16]
-    if not (is_png or is_jpg or is_webp):
+    is_gif = data.startswith(b"GIF87a") or data.startswith(b"GIF89a")
+    is_bmp = data.startswith(b"BM")
+    if not (is_png or is_jpg or is_webp or is_gif or is_bmp):
         raise HTTPException(status_code=400, detail="File content does not match genuine image signature.")
 
     delete_avatar_file(user.avatar_object_key)
@@ -369,7 +375,15 @@ async def get_avatar(user_id: str, db: AsyncSession = Depends(get_db)):
     path = get_settings().storage_root_path / user.avatar_object_key
     if not path.exists():
         raise HTTPException(status_code=404, detail="Avatar file missing.")
-    return FileResponse(path)
+    media_type = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "no-cache, must-revalidate",
+            "Pragma": "no-cache",
+        },
+    )
 
 
 @router.delete("/data")

@@ -1,5 +1,5 @@
 import { requireAuth } from "../auth/guards.js";
-import { mountAppShell } from "../components/sidebar.js";
+import { mountAppShell, updateSidebarUser } from "../components/sidebar.js";
 import { initPasswordToggles } from "../utils/password-toggle.js";
 import { initDobCalendar } from "../utils/dob-calendar.js";
 import {
@@ -17,15 +17,21 @@ import { showToast } from "../components/toast.js";
 function renderAvatar(user) {
   const box = document.getElementById("prof-avatar-box");
   const delBtn = document.getElementById("prof-photo-delete");
-  if (user.avatar_url) {
+  if (!box) return;
+  box.style.position = "relative";
+  if (user && user.avatar_url) {
+    const base = getApiBaseUrl().replace(/\/api\/v1$/, "");
     const src = user.avatar_url.startsWith("http")
       ? user.avatar_url
-      : `${getApiBaseUrl().replace(/\/api\/v1$/, "")}${user.avatar_url}`;
-    box.innerHTML = `<img src="${escapeHtml(src)}" alt="Profile Photo" style="width:100%;height:100%;border-radius:50%;object-fit:cover;" />`;
-    delBtn.classList.remove("hidden");
+      : `${base}${user.avatar_url}?t=${Date.now()}`;
+    box.innerHTML = `
+      <img src="${escapeHtml(src)}" alt="Profile Photo" style="width:100%;height:100%;border-radius:50%;object-fit:cover;" onerror="this.onerror=null; this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
+      <div style="display:none; width:100%; height:100%; border-radius:50%; background:var(--color-success-bg); color:var(--color-primary); align-items:center; justify-content:center; font-weight:700; font-size:1.75rem;">${escapeHtml((user.display_name || "L").slice(0, 1).toUpperCase())}</div>
+    `;
+    if (delBtn) delBtn.classList.remove("hidden");
   } else {
-    box.textContent = (user.display_name || "L").slice(0, 1).toUpperCase();
-    delBtn.classList.add("hidden");
+    box.innerHTML = `<div style="width:100%; height:100%; border-radius:50%; background:var(--color-success-bg); color:var(--color-primary); display:flex; align-items:center; justify-content:center; font-weight:700; font-size:1.75rem;">${escapeHtml((user?.display_name || "L").slice(0, 1).toUpperCase())}</div>`;
+    if (delBtn) delBtn.classList.add("hidden");
   }
 }
 
@@ -57,15 +63,37 @@ async function init() {
     },
   });
 
-  document.getElementById("prof-photo-input")?.addEventListener("change", async (e) => {
+  const photoInput = document.getElementById("prof-photo-input");
+  photoInput?.addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    if (file.size > 5 * 1024 * 1024) {
+      showToast("Image is too large. Maximum allowed size is 5 MB.", "error");
+      photoInput.value = "";
+      return;
+    }
+
+    const box = document.getElementById("prof-avatar-box");
+    const prevHtml = box.innerHTML;
+    // Immediate instant client-side preview for 0ms visual feedback
+    const objectUrl = URL.createObjectURL(file);
+    box.innerHTML = `
+      <img src="${objectUrl}" alt="Preview" style="width:100%;height:100%;border-radius:50%;object-fit:cover;opacity:0.65;filter:brightness(0.9);" />
+      <div style="position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,0.45); border-radius:50%; color:#ffffff; font-size:0.75rem; font-weight:700;">Uploading...</div>
+    `;
+
     try {
       const updated = await uploadProfilePhoto(file);
       renderAvatar(updated);
-      showToast("Profile photo updated!");
+      updateSidebarUser(updated);
+      showToast("Profile photo updated successfully!");
     } catch (err) {
-      showToast(err.message || "Photo upload failed.", "error");
+      box.innerHTML = prevHtml;
+      showToast(err.message || "Photo upload failed. Please try another image.", "error");
+    } finally {
+      photoInput.value = ""; // Clear file input so same file can be re-selected
+      URL.revokeObjectURL(objectUrl);
     }
   });
 
@@ -73,6 +101,7 @@ async function init() {
     try {
       const updated = await deleteProfilePhoto();
       renderAvatar(updated);
+      updateSidebarUser(updated);
       showToast("Profile photo removed.");
     } catch (err) {
       showToast(err.message || "Could not remove photo.", "error");
@@ -81,9 +110,15 @@ async function init() {
 
   document.getElementById("profile-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const saveBtn = document.getElementById("prof-save-btn");
+    const originalText = saveBtn ? saveBtn.innerHTML : "Save Profile";
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.innerHTML = `<span>⏳ Saving...</span>`;
+    }
     try {
       const dob = dobWidget?.getValue() || null;
-      await updateProfile({
+      const updated = await updateProfile({
         display_name: document.getElementById("prof-name").value.trim(),
         phone: document.getElementById("prof-phone").value.trim() || null,
         date_of_birth: dob,
@@ -97,9 +132,16 @@ async function init() {
         guardian_phone: document.getElementById("prof-g-phone").value.trim() || null,
         guardian_email: document.getElementById("prof-g-email").value.trim() || null,
       });
-      showToast("Profile saved!");
+      renderAvatar(updated);
+      updateSidebarUser(updated);
+      showToast("Profile saved successfully!");
     } catch (err) {
       showToast(err.message || "Failed to save profile.", "error");
+    } finally {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.innerHTML = originalText;
+      }
     }
   });
 

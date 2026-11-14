@@ -1,4 +1,4 @@
-import { resolveFrontendUrl } from "../utils/paths.js";
+import { resolveFrontendUrl, getApiBaseUrl } from "../utils/paths.js";
 import { getTheme, initTheme } from "../utils/theme.js";
 import { escapeHtml } from "../utils/sanitizer.js";
 import { getUserProfile, initInactivityTracker } from "../auth/session.js";
@@ -8,6 +8,40 @@ import { initCookieBanner } from "./cookie-banner.js";
 import { showToast } from "./toast.js";
 
 let focusLockActive = false;
+
+export function getAvatarHtml(user, size = 34) {
+  const initial = escapeHtml((user?.display_name || "L").slice(0, 1).toUpperCase());
+  if (user?.avatar_url) {
+    const base = getApiBaseUrl().replace(/\/api\/v1$/, "");
+    const src = user.avatar_url.startsWith("http")
+      ? user.avatar_url
+      : `${base}${user.avatar_url}`;
+    return `
+      <img src="${escapeHtml(src)}" alt="${escapeHtml(user.display_name || "User")}"
+           onerror="this.onerror=null; this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';"
+           style="width:${size}px; height:${size}px; border-radius:50%; object-fit:cover; display:block;" />
+      <div style="display:none; width:${size}px; height:${size}px; border-radius:50%; background:var(--color-success-bg); color:var(--color-primary); align-items:center; justify-content:center; font-weight:700; font-size:${Math.max(11, Math.round(size * 0.42))}px;">${initial}</div>
+    `;
+  }
+  return `<div style="width:${size}px; height:${size}px; border-radius:50%; background:var(--color-success-bg); color:var(--color-primary); display:flex; align-items:center; justify-content:center; font-weight:700; font-size:${Math.max(11, Math.round(size * 0.42))}px;">${initial}</div>`;
+}
+
+export function updateSidebarUser(user) {
+  if (!user) return;
+  const sidebarWrap = document.getElementById("sidebar-user-avatar-wrap");
+  if (sidebarWrap) {
+    sidebarWrap.innerHTML = getAvatarHtml(user, 34);
+  }
+  const topbarWrap = document.getElementById("topbar-user-avatar-wrap");
+  if (topbarWrap) {
+    topbarWrap.innerHTML = getAvatarHtml(user, 30);
+    topbarWrap.title = `My Profile (${user.display_name || "Learner"})`;
+  }
+  const nameEl = document.getElementById("sidebar-user-display-name");
+  if (nameEl) {
+    nameEl.textContent = user.display_name || "Learner";
+  }
+}
 
 export function setFocusLockNav(locked) {
   focusLockActive = Boolean(locked);
@@ -66,11 +100,11 @@ export function mountAppShell({ activeNav = "", pageTitle = "PathZeo Learning" }
       </nav>
       <div style="border-top:1px solid var(--border-color); padding-top:0.85rem; margin-top:auto;">
         <div style="display:flex; align-items:center; gap:0.6rem; margin-bottom:0.75rem;">
-          <div style="width:34px; height:34px; border-radius:50%; background:var(--color-success-bg); color:var(--color-primary); display:flex; align-items:center; justify-content:center; font-weight:700; font-size:0.9rem; flex-shrink:0;">
-            ${escapeHtml((user.display_name || "L").slice(0, 1).toUpperCase())}
+          <div id="sidebar-user-avatar-wrap" style="width:34px; height:34px; border-radius:50%; overflow:hidden; flex-shrink:0; display:flex; align-items:center; justify-content:center; background:var(--color-success-bg);">
+            ${getAvatarHtml(user, 34)}
           </div>
           <div style="min-width:0; flex:1;">
-            <div style="font-size:0.85rem; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(user.display_name || "Learner")}</div>
+            <div id="sidebar-user-display-name" style="font-size:0.85rem; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(user.display_name || "Learner")}</div>
             <div class="text-muted" style="font-size:0.72rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(user.email || "")}</div>
           </div>
         </div>
@@ -98,6 +132,9 @@ export function mountAppShell({ activeNav = "", pageTitle = "PathZeo Learning" }
         <a class="btn btn-primary btn-sm topbar-action-btn" data-exit-nav href="${resolveFrontendUrl("pages/add-video.html")}">
           <span class="btn-text-full">+ Add Lecture</span>
           <span class="btn-text-short">+ Add</span>
+        </a>
+        <a href="${resolveFrontendUrl("pages/profile.html")}" id="topbar-user-avatar-wrap" title="My Profile (${escapeHtml(user.display_name || "Learner")})" style="width:32px; height:32px; border-radius:50%; overflow:hidden; display:inline-flex; align-items:center; justify-content:center; border:1px solid var(--border-color); flex-shrink:0; text-decoration:none;">
+          ${getAvatarHtml(user, 30)}
         </a>
       </div>
     `;

@@ -45,8 +45,13 @@ if (loginForm) {
         ...(totpVal ? { totp_code: totpVal } : {}),
       });
       showToast("Signed in successfully.");
-      const target = res?.user?.role === "admin" ? "pages/admin.html" : "pages/dashboard.html";
-      window.location.href = resolveFrontendUrl(target);
+      const returnUrl = params.get("return_url");
+      if (returnUrl) {
+        window.location.href = decodeURIComponent(returnUrl);
+      } else {
+        const target = res?.user?.role === "admin" ? "pages/admin.html" : "pages/dashboard.html";
+        window.location.href = resolveFrontendUrl(target);
+      }
     } catch (err) {
       const errMsg = err.message || "Invalid email or password.";
       if (

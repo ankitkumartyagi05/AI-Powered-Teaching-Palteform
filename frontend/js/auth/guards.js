@@ -15,14 +15,16 @@ import { applyTheme } from "../utils/theme.js";
 import { getMe } from "../api/auth.js";
 
 export async function requireAuth() {
+  const currentUrl = window.location.pathname + window.location.search;
   if (isSessionTimedOut()) {
     handleSessionTimeout("inactivity");
+    window.location.replace(resolveFrontendUrl(`pages/login.html?expired=1&return_url=${encodeURIComponent(currentUrl)}`));
     return null;
   }
   const token = getAccessToken();
   const refreshToken = getRefreshToken();
   if (!token && !refreshToken) {
-    window.location.replace(resolveFrontendUrl("pages/login.html"));
+    window.location.replace(resolveFrontendUrl(`pages/login.html?return_url=${encodeURIComponent(currentUrl)}`));
     return null;
   }
   try {
@@ -36,7 +38,7 @@ export async function requireAuth() {
     return user;
   } catch {
     clearSession();
-    window.location.replace(resolveFrontendUrl("pages/login.html"));
+    window.location.replace(resolveFrontendUrl(`pages/login.html?return_url=${encodeURIComponent(currentUrl)}`));
     return null;
   }
 }

@@ -4,24 +4,28 @@ import { getDashboardAnalytics } from "../api/analytics.js";
 import { escapeHtml } from "../utils/sanitizer.js";
 import { formatPercent, formatDate } from "../utils/formatting.js";
 
-async function init() {
-  const user = await requireAuth();
-  if (!user) return;
-  mountAppShell({ activeNav: "analytics", pageTitle: "Learning Analytics" });
+const CACHE_KEY = "pz_cached_dashboard";
 
-  try {
-    const data = await getDashboardAnalytics();
-    const s = data?.stats || {};
-    document.getElementById("an-videos").textContent = String(s.total_videos ?? 0);
-    document.getElementById("an-topics").textContent = String(s.total_topics_studied ?? 0);
-    document.getElementById("an-sessions").textContent = String(s.completed_sessions ?? 0);
-    document.getElementById("an-quiz").textContent =
+function renderAnalytics(data) {
+  if (!data) return;
+  const s = data?.stats || {};
+  const vEl = document.getElementById("an-videos");
+  if (vEl) vEl.textContent = String(s.total_videos ?? 0);
+  const tEl = document.getElementById("an-topics");
+  if (tEl) tEl.textContent = String(s.total_topics_studied ?? 0);
+  const sEl = document.getElementById("an-sessions");
+  if (sEl) sEl.textContent = String(s.completed_sessions ?? 0);
+  const qEl = document.getElementById("an-quiz");
+  if (qEl) {
+    qEl.textContent =
       s.overall_quiz_average !== null && s.overall_quiz_average !== undefined
         ? formatPercent(s.overall_quiz_average)
         : "—";
+  }
 
-    const mastery = data?.video_mastery || [];
-    const masteryEl = document.getElementById("an-mastery-list");
+  const mastery = data?.video_mastery || [];
+  const masteryEl = document.getElementById("an-mastery-list");
+  if (masteryEl) {
     masteryEl.innerHTML = mastery.length
       ? mastery
           .map(
@@ -38,9 +42,11 @@ async function init() {
           )
           .join("")
       : `<p class="text-muted">No mastery data yet.</p>`;
+  }
 
-    const trend = data?.score_trend || [];
-    const trendEl = document.getElementById("an-score-trend");
+  const trend = data?.score_trend || [];
+  const trendEl = document.getElementById("an-score-trend");
+  if (trendEl) {
     trendEl.innerHTML = trend.length
       ? trend
           .map(
@@ -52,9 +58,31 @@ async function init() {
           )
           .join("")
       : `<p class="text-muted">Take a practice quiz to see your score trend.</p>`;
+  }
+}
+
+async function init() {
+  const user = await requireAuth();
+  if (!user) return;
+  mountAppShell({ activeNav: "analytics", pageTitle: "Learning Analytics" });
+
+  try {
+    const cached = window.sessionStorage.getItem(CACHE_KEY);
+    if (cached) renderAnalytics(JSON.parse(cached));
+  } catch {}
+
+  try {
+    const data = await getDashboardAnalytics();
+    try {
+      window.sessionStorage.setItem(CACHE_KEY, JSON.stringify(data));
+    } catch {}
+    renderAnalytics(data);
   } catch (err) {
-    document.getElementById("an-mastery-list").innerHTML =
-      `<div class="alert alert-danger">${escapeHtml(err.message || "Failed to load analytics.")}</div>`;
+    const cached = window.sessionStorage.getItem(CACHE_KEY);
+    if (!cached) {
+      document.getElementById("an-mastery-list").innerHTML =
+        `<div class="alert alert-danger">${escapeHtml(err.message || "Failed to load analytics.")}</div>`;
+    }
   }
 }
 

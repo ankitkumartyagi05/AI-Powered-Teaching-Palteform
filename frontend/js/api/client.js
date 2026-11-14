@@ -105,7 +105,17 @@ export async function apiRequest(path, options = {}, retryOn401 = true) {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const response = await fetch(url, { credentials: "include", ...options, headers });
+  let response;
+  try {
+    response = await fetch(url, { credentials: "include", ...options, headers });
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw new ApiError(
+      "Unable to connect to server. Please check your internet connection or verify the backend is running.",
+      0,
+      err
+    );
+  }
   if (response.ok) {
     updateLastActivity();
   }

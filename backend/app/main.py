@@ -122,6 +122,7 @@ if FRONTEND_DIR.exists():
             app.mount(f"/{sub}", StaticFiles(directory=str(sub_dir)), name=sub)
 
     @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    @app.api_route("/index.html", methods=["GET", "HEAD"], include_in_schema=False)
     async def serve_index(request: Request):
         index_path = FRONTEND_DIR / "index.html"
         if request.method == "HEAD":
@@ -131,3 +132,10 @@ if FRONTEND_DIR.exists():
                 headers={"Content-Length": str(index_path.stat().st_size)},
             )
         return FileResponse(index_path)
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def serve_favicon():
+        fav = FRONTEND_DIR / "assets" / "favicon.svg"
+        if fav.exists():
+            return FileResponse(fav, media_type="image/svg+xml")
+        return Response(status_code=204)

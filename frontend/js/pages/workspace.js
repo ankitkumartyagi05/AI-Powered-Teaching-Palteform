@@ -370,8 +370,49 @@ async function init() {
   setupTabs();
 
   try {
-    currentVideo = await getVideo(videoId);
+    // Fire all initial workspace requests in parallel for maximum loading speed
+    const [videoRes, topicsRes, transcriptRes, scratchRes, segsRes] = await Promise.all([
+      getVideo(videoId),
+      getTopics(videoId).catch(() => []),
+      getTranscript(videoId).catch(() => ({ segments: [] })),
+      getScratchpad(videoId).catch(() => ({ content: "" })),
+      getSegments(videoId).catch(() => ({ segments: [] })),
+    ]);
+
+    currentVideo = videoRes;
     document.getElementById("ws-video-title").textContent = currentVideo.title || "Lecture";
+
+    topics = Array.isArray(topicsRes) ? topicsRes : topicsRes?.items || [];
+    renderTopics();
+
+    segmentsData = segsRes;
+    lockedHour = segsRes?.locked_hour || currentVideo.locked_hour || 1;
+    activeSlot.hour = lockedHour;
+    activeSlot.startSeconds = (lockedHour - 1) * 1800;
+    activeSlot.targetDuration = 1800;
+    renderSegments();
+
+    const tSegs = transcriptRes?.segments || [];
+    document.getElementById("transcript-list").innerHTML = tSegs.length
+      ? tSegs
+          .map(
+            (s) => `
+          <div style="padding:0.45rem 0; border-bottom:1px solid var(--border-color); cursor:pointer;" data-seek="${s.start_seconds}">
+            <span class="badge badge-muted">${formatTimestamp(s.start_seconds)}</span>
+            <span style="margin-left:0.5rem;">${escapeHtml(s.text)}</span>
+          </div>`
+          )
+          .join("")
+      : `<p class="text-muted">Transcript not available yet.</p>`;
+
+    document.querySelectorAll("#transcript-list [data-seek]").forEach((el) => {
+      el.addEventListener("click", () => player?.seekTo(Number(el.getAttribute("data-seek"))));
+    });
+
+    const scratchInput = document.getElementById("scratchpad-input");
+    if (scratchInput && scratchRes?.content) {
+      scratchInput.value = scratchRes.content;
+    }
 
     player = new LecturePlayer({
       viewportEl: document.getElementById("player-viewport"),
@@ -420,33 +461,6 @@ async function init() {
       onBoundClamped: (msg) => showToast(msg, "warning"),
     });
     await player.mount();
-
-    const [topicsRes, transcriptRes, scratchRes] = await Promise.all([
-      getTopics(videoId).catch(() => []),
-      getTranscript(videoId).catch(() => ({ segments: [] })),
-      getScratchpad(videoId).catch(() => ({ content: "" })),
-    ]);
-
-    topics = Array.isArray(topicsRes) ? topicsRes : topicsRes?.items || [];
-    renderTopics();
-    await refreshSegments();
-
-    const tSegs = transcriptRes?.segments || [];
-    document.getElementById("transcript-list").innerHTML = tSegs.length
-      ? tSegs
-          .map(
-            (s) => `
-          <div style="padding:0.45rem 0; border-bottom:1px solid var(--border-color); cursor:pointer;" data-seek="${s.start_seconds}">
-            <span class="badge badge-muted">${formatTimestamp(s.start_seconds)}</span>
-            <span style="margin-left:0.5rem;">${escapeHtml(s.text)}</span>
-          </div>`
-          )
-          .join("")
-      : `<p class="text-muted">Transcript not available yet.</p>`;
-
-    document.querySelectorAll("#transcript-list [data-seek]").forEach((el) => {
-      el.addEventListener("click", () => player?.seekTo(Number(el.getAttribute("data-seek"))));
-    });
 
     document.getElementById("scratchpad-text").value = scratchRes?.content || "";
   } catch (err) {

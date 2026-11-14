@@ -71,18 +71,34 @@ function renderVideos(filter = "") {
   });
 }
 
+const CACHE_KEY = "pz_cached_videos";
+
 async function init() {
   const user = await requireAuth();
   if (!user) return;
   mountAppShell({ activeNav: "videos", pageTitle: "My Lectures" });
 
+  // Instant render from session cache if available (0ms stall)
+  try {
+    const cached = window.sessionStorage.getItem(CACHE_KEY);
+    if (cached) {
+      allVideos = JSON.parse(cached);
+      renderVideos();
+    }
+  } catch {}
+
   try {
     const res = await listVideos(100, 0);
     allVideos = res?.items || [];
-    renderVideos();
+    try {
+      window.sessionStorage.setItem(CACHE_KEY, JSON.stringify(allVideos));
+    } catch {}
+    renderVideos(document.getElementById("video-search")?.value || "");
   } catch (err) {
-    document.getElementById("videos-grid").innerHTML =
-      `<div class="alert alert-danger">${escapeHtml(err.message || "Failed to load lectures.")}</div>`;
+    if (!allVideos.length) {
+      document.getElementById("videos-grid").innerHTML =
+        `<div class="alert alert-danger">${escapeHtml(err.message || "Failed to load lectures.")}</div>`;
+    }
   }
 
   document.getElementById("video-search")?.addEventListener("input", (e) => {

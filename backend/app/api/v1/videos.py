@@ -31,10 +31,21 @@ from app.schemas.video import (
     YoutubePlaylistRequest,
     YoutubeVideoRequest,
 )
+import time
 from app.services.ai_service import build_default_topics
 from app.services.segment_service import build_segments_payload
 
 router = APIRouter(tags=["videos"])
+
+_DASHBOARD_CACHE: dict = {}
+_DASHBOARD_CACHE_TTL = 15.0  # seconds
+
+
+def invalidate_dashboard_cache(user_id: Optional[str] = None) -> None:
+    if user_id:
+        _DASHBOARD_CACHE.pop(str(user_id), None)
+    else:
+        _DASHBOARD_CACHE.clear()
 
 
 def _video_dict(v: Video) -> dict:
@@ -100,6 +111,12 @@ async def _seed_initial_learning_artifacts(db: AsyncSession, video: Video, title
 
 @router.get("/dashboard")
 async def get_dashboard(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    user_id = str(user.id)
+    now = time.monotonic()
+    cached = _DASHBOARD_CACHE.get(user_id)
+    if cached and (now - cached[1] < _DASHBOARD_CACHE_TTL):
+        return cached[0]
+
     videos = (
         await db.execute(
             select(Video)
@@ -180,7 +197,7 @@ async def get_dashboard(user: User = Depends(get_current_user), db: AsyncSession
         d.update(p)
         return d
 
-    return {
+    payload = {
         "stats": {
             "total_videos": len(videos),
             "processing_videos": sum(1 for v in videos if v.processing_status in ("queued", "processing")),
@@ -201,6 +218,8 @@ async def get_dashboard(user: User = Depends(get_current_user), db: AsyncSession
         "video_mastery": video_mastery,
         "weekly_activity": [],
     }
+    _DASHBOARD_CACHE[user_id] = (payload, now)
+    return payload
 
 
 @router.get("/videos")
@@ -305,6 +324,7 @@ async def add_youtube_video(
     db.add(job)
     await db.commit()
     await db.refresh(video)
+    invalidate_dashboard_cache(user.id)
     return {"video": _video_dict(video), "job_id": job.id, "message": "Lecture imported and ready."}
 
 
@@ -327,6 +347,7 @@ async def add_youtube_playlist(
         await _seed_initial_learning_artifacts(db, v, title, 3600)
         created.append(_video_dict(v))
     await db.commit()
+    invalidate_dashboard_cache(user.id)
     return {
         "playlist_id": list_id,
         "playlist_title": f"{prefix}Course Playlist",
@@ -358,6 +379,7 @@ async def initiate_upload(
     object_key = f"uploads/{user.id}/{video.id}/{payload.filename}"
     video.object_key = object_key
     await db.commit()
+    invalidate_dashboard_cache(user.id)
     return {
         "video_id": video.id,
         "object_key": object_key,
@@ -411,6 +433,7 @@ async def complete_upload(
     )
     db.add(job)
     await db.commit()
+    invalidate_dashboard_cache(user.id)
     return {
         "id": job.id,
         "video_id": job.video_id,
@@ -457,6 +480,7 @@ async def delete_video(video_id: str, user: User = Depends(get_current_user), db
         raise HTTPException(status_code=404, detail="Video not found.")
     await db.delete(video)
     await db.commit()
+    invalidate_dashboard_cache(user.id)
     return {"message": "Video deleted."}
 
 
@@ -474,6 +498,7 @@ async def update_position(
         raise HTTPException(status_code=404, detail="Video not found.")
     video.last_position_seconds = payload.position_seconds
     await db.commit()
+    invalidate_dashboard_cache(user.id)
     return {"last_position_seconds": video.last_position_seconds}
 
 
@@ -678,5 +703,6 @@ async def retry_job(job_id: str, user: User = Depends(get_current_user), db: Asy
     job.progress_percent = 100
     job.attempt_count += 1
     await db.commit()
+    invalidate_dashboard_cache(user.id)
     return {"id": job.id, "status": job.status, "stage": job.stage}
 

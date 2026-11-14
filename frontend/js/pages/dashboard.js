@@ -5,24 +5,28 @@ import { escapeHtml } from "../utils/sanitizer.js";
 import { formatDuration, formatPercent, formatDate } from "../utils/formatting.js";
 import { resolveFrontendUrl } from "../utils/paths.js";
 
-async function init() {
-  const user = await requireAuth();
-  if (!user) return;
-  mountAppShell({ activeNav: "dashboard", pageTitle: `Welcome, ${user.display_name || "Learner"}` });
+const CACHE_KEY = "pz_cached_dashboard";
 
-  try {
-    const data = await getDashboardAnalytics();
-    const stats = data?.stats || {};
-    document.getElementById("stat-total-videos").textContent = String(stats.total_videos ?? 0);
-    document.getElementById("stat-processing").textContent = String(stats.processing_videos ?? 0);
-    document.getElementById("stat-completed").textContent = String(stats.completed_sessions ?? 0);
-    document.getElementById("stat-quiz-avg").textContent =
+function renderDashboard(data) {
+  if (!data) return;
+  const stats = data?.stats || {};
+  const totalEl = document.getElementById("stat-total-videos");
+  if (totalEl) totalEl.textContent = String(stats.total_videos ?? 0);
+  const procEl = document.getElementById("stat-processing");
+  if (procEl) procEl.textContent = String(stats.processing_videos ?? 0);
+  const compEl = document.getElementById("stat-completed");
+  if (compEl) compEl.textContent = String(stats.completed_sessions ?? 0);
+  const avgEl = document.getElementById("stat-quiz-avg");
+  if (avgEl) {
+    avgEl.textContent =
       stats.overall_quiz_average !== null && stats.overall_quiz_average !== undefined
         ? formatPercent(stats.overall_quiz_average)
         : "—";
+  }
 
-    const continueList = data?.continue_learning || data?.recent_videos || [];
-    const continueEl = document.getElementById("continue-learning-list");
+  const continueList = data?.continue_learning || data?.recent_videos || [];
+  const continueEl = document.getElementById("continue-learning-list");
+  if (continueEl) {
     if (!continueList.length) {
       continueEl.innerHTML = `
         <div style="text-align:center; padding:1.5rem 0;">
@@ -56,9 +60,11 @@ async function init() {
         )
         .join("");
     }
+  }
 
-    const weakTopics = data?.weak_topics || [];
-    const weakEl = document.getElementById("weak-topics-list");
+  const weakTopics = data?.weak_topics || [];
+  const weakEl = document.getElementById("weak-topics-list");
+  if (weakEl) {
     if (!weakTopics.length) {
       weakEl.innerHTML = `<p class="text-muted">Complete topics and quizzes to see weak-topic recommendations.</p>`;
     } else {
@@ -72,23 +78,48 @@ async function init() {
         )
         .join("");
     }
+  }
 
-    const activity = data?.recent_activity || [];
-    const actEl = document.getElementById("recent-activity-list");
-    if (activity.length) {
-      actEl.innerHTML = activity
-        .map(
-          (a) => `
-        <div style="padding:0.5rem 0; border-bottom:1px solid var(--border-color); display:flex; justify-content:space-between; gap:1rem;">
-          <span>${escapeHtml(a.title || a.description || a.event)}</span>
-          <span class="text-muted" style="font-size:0.8rem;">${formatDate(a.timestamp || a.created_at)}</span>
-        </div>`
-        )
-        .join("");
+  const activity = data?.recent_activity || [];
+  const actEl = document.getElementById("recent-activity-list");
+  if (actEl && activity.length) {
+    actEl.innerHTML = activity
+      .map(
+        (a) => `
+      <div style="padding:0.5rem 0; border-bottom:1px solid var(--border-color); display:flex; justify-content:space-between; gap:1rem;">
+        <span>${escapeHtml(a.title || a.description || a.event)}</span>
+        <span class="text-muted" style="font-size:0.8rem;">${formatDate(a.timestamp || a.created_at)}</span>
+      </div>`
+      )
+      .join("");
+  }
+}
+
+async function init() {
+  const user = await requireAuth();
+  if (!user) return;
+  mountAppShell({ activeNav: "dashboard", pageTitle: `Welcome, ${user.display_name || "Learner"}` });
+
+  // Instant render from cache if available (0ms stall)
+  try {
+    const cached = window.sessionStorage.getItem(CACHE_KEY);
+    if (cached) {
+      renderDashboard(JSON.parse(cached));
     }
+  } catch {}
+
+  try {
+    const data = await getDashboardAnalytics();
+    try {
+      window.sessionStorage.setItem(CACHE_KEY, JSON.stringify(data));
+    } catch {}
+    renderDashboard(data);
   } catch (err) {
-    document.getElementById("continue-learning-list").innerHTML =
-      `<div class="alert alert-danger">${escapeHtml(err.message || "Failed to load dashboard.")}</div>`;
+    const cached = window.sessionStorage.getItem(CACHE_KEY);
+    if (!cached) {
+      document.getElementById("continue-learning-list").innerHTML =
+        `<div class="alert alert-danger">${escapeHtml(err.message || "Failed to load dashboard.")}</div>`;
+    }
   }
 }
 

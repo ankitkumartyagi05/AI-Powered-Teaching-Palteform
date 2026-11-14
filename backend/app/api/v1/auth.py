@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_optional_user
+from app.api.deps import get_current_user, get_optional_user, invalidate_user_cache
 from app.core.audit import extract_client_ip, log_security_event
 from app.core.config import get_settings
 from app.core.database import get_db
@@ -151,6 +151,8 @@ async def logout(
     user_id = user.id if user else None
     if token or user_id:
         await revoke_user_sessions(db, user_id=user_id, current_token=token)
+        if user_id:
+            invalidate_user_cache(user_id)
     if user:
         log_security_event("AUTH_LOGOUT", "logout", "revoked_sessions", user_id=user.id)
     return {"message": "Logged out successfully. Server-side session revoked."}
@@ -315,6 +317,7 @@ async def update_profile(
         setattr(user, k, str(v) if k == "guardian_email" and v is not None else v)
     await db.commit()
     await db.refresh(user)
+    invalidate_user_cache(user.id)
     return user_to_response(user)
 
 
@@ -355,6 +358,7 @@ async def upload_photo(
     user.avatar_object_key = save_avatar_bytes(user.id, ext, data)
     await db.commit()
     await db.refresh(user)
+    invalidate_user_cache(user.id)
     return user_to_response(user)
 
 
@@ -364,6 +368,7 @@ async def remove_photo(user: User = Depends(get_current_user), db: AsyncSession 
     user.avatar_object_key = None
     await db.commit()
     await db.refresh(user)
+    invalidate_user_cache(user.id)
     return user_to_response(user)
 
 

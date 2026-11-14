@@ -27,6 +27,26 @@ export async function requireAuth() {
     window.location.replace(resolveFrontendUrl(`pages/login.html?return_url=${encodeURIComponent(currentUrl)}`));
     return null;
   }
+
+  // Fast path: If active user profile is cached and token is valid, render page immediately (0ms stall)
+  const cachedUser = getUserProfile();
+  if (token && cachedUser) {
+    updateLastActivity();
+    initInactivityTracker();
+    // Revalidate session profile in background without blocking initial rendering
+    getMe()
+      .then((fresh) => {
+        if (fresh) setUserProfile(fresh);
+      })
+      .catch((err) => {
+        if (err?.status === 401) {
+          clearSession();
+          window.location.replace(resolveFrontendUrl(`pages/login.html?return_url=${encodeURIComponent(currentUrl)}`));
+        }
+      });
+    return cachedUser;
+  }
+
   try {
     const user = await getMe();
     setUserProfile(user);

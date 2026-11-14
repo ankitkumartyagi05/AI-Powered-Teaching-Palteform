@@ -233,7 +233,7 @@ async def add_youtube_video(
         video_id=video.id,
         user_id=user.id,
         job_type="youtube_ingest",
-        status="completed",
+        status="succeeded",
         stage="ready",
         progress_percent=100,
         idempotency_key=f"yt-{video.id}-{uuid.uuid4().hex[:8]}",
@@ -340,7 +340,7 @@ async def complete_upload(
         video_id=video.id,
         user_id=user.id,
         job_type="upload_ingest",
-        status="completed",
+        status="succeeded",
         stage="ready",
         progress_percent=100,
         idempotency_key=f"up-{video.id}-{uuid.uuid4().hex[:8]}",
@@ -558,7 +558,7 @@ async def retry_job(job_id: str, user: User = Depends(get_current_user), db: Asy
     ).scalar_one_or_none()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found.")
-    job.status = "completed"
+    job.status = "succeeded"
     job.stage = "ready"
     job.progress_percent = 100
     job.attempt_count += 1

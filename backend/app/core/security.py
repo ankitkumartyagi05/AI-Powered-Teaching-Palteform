@@ -14,9 +14,12 @@ ALGORITHM = "HS256"
 
 
 def hash_password(password: str) -> str:
+    settings = get_settings()
+    is_test = settings.APP_ENV.lower() in ("test", "testing")
+    rounds = 1000 if is_test else getattr(settings, "HASH_ROUNDS", 120000)
     salt = os.urandom(16).hex()
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120000)
-    return f"pbkdf2_sha256${salt}${dk.hex()}"
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), rounds)
+    return f"pbkdf2_sha256${salt}${rounds}${dk.hex()}"
 
 
 def verify_password(password: str, stored_hash: str) -> bool:
@@ -24,10 +27,18 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
     if stored_hash.startswith("pbkdf2_sha256$"):
         try:
-            _, salt, hex_dk = stored_hash.split("$", 2)
-            dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120000)
+            parts = stored_hash.split("$")
+            if len(parts) == 4:
+                _, salt, rounds_str, hex_dk = parts
+                rounds = int(rounds_str)
+            elif len(parts) == 3:
+                _, salt, hex_dk = parts
+                rounds = 120000
+            else:
+                return False
+            dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), rounds)
             return hmac.compare_digest(dk.hex(), hex_dk)
-        except ValueError:
+        except (ValueError, TypeError):
             return False
     if stored_hash.startswith("$2"):
         try:

@@ -169,6 +169,11 @@ _registration_otps: Dict[str, Tuple[str, float]] = {}
 
 def store_registration_otp(email: str, otp: str, expire_minutes: int = 15) -> None:
     now = time.time()
+    # Bounded space complexity: purge expired OTPs if dictionary grows
+    if len(_registration_otps) > 50:
+        stale = [e for e, (_, exp) in _registration_otps.items() if exp < now]
+        for e in stale:
+            _registration_otps.pop(e, None)
     _registration_otps[email.strip().lower()] = (hash_token(otp.strip()), now + (expire_minutes * 60))
 
 

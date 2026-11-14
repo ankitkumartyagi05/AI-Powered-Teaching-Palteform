@@ -13,15 +13,18 @@ async def build_segments_payload(db: AsyncSession, video: Video, user_id: str) -
     topics = (
         await db.execute(select(Topic).where(Topic.video_id == video.id).order_by(Topic.sort_order))
     ).scalars().all()
-    progress_rows = (
-        await db.execute(
-            select(TopicProgress).where(
-                TopicProgress.user_id == user_id,
-                TopicProgress.topic_id.in_([t.id for t in topics]) if topics else False,
+    if topics:
+        progress_rows = (
+            await db.execute(
+                select(TopicProgress).where(
+                    TopicProgress.user_id == user_id,
+                    TopicProgress.topic_id.in_([t.id for t in topics]),
+                )
             )
-        )
-    ).scalars().all()
-    prog_map = {p.topic_id: p for p in progress_rows}
+        ).scalars().all()
+        prog_map = {p.topic_id: p for p in progress_rows}
+    else:
+        prog_map = {}
 
     total_hours = max(1, math.ceil(duration / HOUR_SECONDS)) if duration > 0 else 1
     segments: List[Dict] = []

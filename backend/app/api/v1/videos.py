@@ -56,33 +56,46 @@ async def _seed_initial_learning_artifacts(db: AsyncSession, video: Video, title
     video.processing_status = "ready"
     video.locked_hour = 1
 
-    transcript = Transcript(video_id=video.id, language_code="en", source="auto", provider_model="pathzeo-grounded")
+    transcript_id = str(uuid.uuid4())
+    transcript = Transcript(
+        id=transcript_id,
+        video_id=video.id,
+        language_code="en",
+        source="auto",
+        provider_model="pathzeo-grounded",
+    )
     db.add(transcript)
-    await db.flush()
 
     topic_defs = build_default_topics(title, duration)
+    segments = []
+    topics = []
     for idx, td in enumerate(topic_defs):
+        seg_id = str(uuid.uuid4())
         seg = TranscriptSegment(
-            transcript_id=transcript.id,
+            id=seg_id,
+            transcript_id=transcript_id,
             sequence_no=idx,
             start_seconds=td["start_seconds"],
             end_seconds=td["end_seconds"],
             text=f"{td['title']}: {td['summary']}",
             confidence=0.95,
         )
-        db.add(seg)
-        await db.flush()
-        db.add(
+        segments.append(seg)
+        topics.append(
             Topic(
+                id=str(uuid.uuid4()),
                 video_id=video.id,
                 title=td["title"],
                 summary=td["summary"],
                 start_seconds=td["start_seconds"],
                 end_seconds=td["end_seconds"],
                 sort_order=td["sort_order"],
-                evidence_segment_ids=json.dumps([seg.id]),
+                evidence_segment_ids=json.dumps([seg_id]),
             )
         )
+    db.add_all(segments)
+    db.add_all(topics)
+    await db.flush()
 
 
 @router.get("/dashboard")
@@ -114,22 +127,38 @@ async def get_dashboard(user: User = Depends(get_current_user), db: AsyncSession
     )
 
     video_mastery = []
-    for v in videos[:8]:
-        v_topics = (await db.execute(select(Topic).where(Topic.video_id == v.id))).scalars().all()
-        if v_topics:
-            progs = (
+    v_subset = videos[:8]
+    if v_subset:
+        v_ids = [v.id for v in v_subset]
+        all_topics = (
+            await db.execute(select(Topic).where(Topic.video_id.in_(v_ids)))
+        ).scalars().all()
+
+        t_ids = [t.id for t in all_topics]
+        if t_ids:
+            all_progs = (
                 await db.execute(
                     select(TopicProgress).where(
                         TopicProgress.user_id == user.id,
-                        TopicProgress.topic_id.in_([t.id for t in v_topics]),
+                        TopicProgress.topic_id.in_(t_ids),
                     )
                 )
             ).scalars().all()
-            pmap = {p.topic_id: float(p.completion_percent) for p in progs}
-            pct = round(sum(pmap.get(t.id, 0.0) for t in v_topics) / len(v_topics), 1)
+            pmap = {p.topic_id: float(p.completion_percent) for p in all_progs}
         else:
-            pct = 0.0
-        video_mastery.append({"video_id": v.id, "title": v.title, "mastery_percent": pct})
+            pmap = {}
+
+        topics_by_vid = {}
+        for t in all_topics:
+            topics_by_vid.setdefault(t.video_id, []).append(t)
+
+        for v in v_subset:
+            v_topics = topics_by_vid.get(v.id, [])
+            if v_topics:
+                pct = round(sum(pmap.get(t.id, 0.0) for t in v_topics) / len(v_topics), 1)
+            else:
+                pct = 0.0
+            video_mastery.append({"video_id": v.id, "title": v.title, "mastery_percent": pct})
 
     return {
         "stats": {

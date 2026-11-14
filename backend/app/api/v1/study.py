@@ -1,4 +1,5 @@
 import json
+import uuid
 from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
@@ -198,24 +199,40 @@ async def generate_exam(
         payload.question_count,
     )
 
-    attempt = ExamAttempt(user_id=user.id, video_id=video.id, total_questions=len(q_specs))
+    attempt_id = str(uuid.uuid4())
+    attempt = ExamAttempt(id=attempt_id, user_id=user.id, video_id=video.id, total_questions=len(q_specs))
     db.add(attempt)
-    await db.flush()
+
+    all_questions = []
+    all_options = []
+    all_responses = []
 
     for spec in q_specs:
+        q_id = str(uuid.uuid4())
         q = Question(
+            id=q_id,
             video_id=video.id,
             topic_id=spec.get("topic_id"),
             question_text=spec["question_text"],
             explanation=spec["explanation"],
             source_segment_ids="[]",
         )
-        db.add(q)
-        await db.flush()
+        all_questions.append(q)
         for idx, opt in enumerate(spec["options"]):
-            db.add(AnswerOption(question_id=q.id, option_text=opt["text"], is_correct=opt["is_correct"], sort_order=idx))
-        db.add(ExamResponse(attempt_id=attempt.id, question_id=q.id))
+            all_options.append(
+                AnswerOption(
+                    id=str(uuid.uuid4()),
+                    question_id=q_id,
+                    option_text=opt["text"],
+                    is_correct=opt["is_correct"],
+                    sort_order=idx,
+                )
+            )
+        all_responses.append(ExamResponse(id=str(uuid.uuid4()), attempt_id=attempt_id, question_id=q_id))
 
+    db.add_all(all_questions)
+    db.add_all(all_options)
+    db.add_all(all_responses)
     await db.commit()
     await db.refresh(attempt)
     return {"id": attempt.id, "video_id": attempt.video_id, "status": attempt.status, "total_questions": attempt.total_questions}
@@ -230,17 +247,29 @@ async def get_attempt(attempt_id: str, user: User = Depends(get_current_user), d
         raise HTTPException(status_code=404, detail="Exam attempt not found.")
     responses = (await db.execute(select(ExamResponse).where(ExamResponse.attempt_id == attempt.id))).scalars().all()
     q_ids = [r.question_id for r in responses]
-    questions = (await db.execute(select(Question).where(Question.id.in_(q_ids)))).scalars().all() if q_ids else []
-    q_map = {q.id: q for q in questions}
+    if q_ids:
+        questions = (await db.execute(select(Question).where(Question.id.in_(q_ids)))).scalars().all()
+        q_map = {q.id: q for q in questions}
+        all_opts = (
+            await db.execute(
+                select(AnswerOption)
+                .where(AnswerOption.question_id.in_(q_ids))
+                .order_by(AnswerOption.sort_order)
+            )
+        ).scalars().all()
+        opts_by_q = {}
+        for o in all_opts:
+            opts_by_q.setdefault(o.question_id, []).append(o)
+    else:
+        q_map = {}
+        opts_by_q = {}
 
     out_questions = []
     for r in responses:
         q = q_map.get(r.question_id)
         if not q:
             continue
-        opts = (
-            await db.execute(select(AnswerOption).where(AnswerOption.question_id == q.id).order_by(AnswerOption.sort_order))
-        ).scalars().all()
+        opts = opts_by_q.get(q.id, [])
         out_questions.append(
             {
                 "id": q.id,
@@ -285,13 +314,21 @@ async def submit_attempt(
 
     ans_map = {a.question_id: a.selected_option_id for a in payload.answers}
     responses = (await db.execute(select(ExamResponse).where(ExamResponse.attempt_id == attempt.id))).scalars().all()
+
+    selected_ids = [sel_id for sel_id in ans_map.values() if sel_id]
+    if selected_ids:
+        opt_rows = (await db.execute(select(AnswerOption).where(AnswerOption.id.in_(selected_ids)))).scalars().all()
+        opt_map = {o.id: o for o in opt_rows}
+    else:
+        opt_map = {}
+
     correct_count = 0
     for r in responses:
         sel_id = ans_map.get(r.question_id)
         r.selected_option_id = sel_id
         is_corr = False
         if sel_id:
-            opt = (await db.execute(select(AnswerOption).where(AnswerOption.id == sel_id))).scalar_one_or_none()
+            opt = opt_map.get(sel_id)
             is_corr = bool(opt and opt.question_id == r.question_id and opt.is_correct)
         r.is_correct = is_corr
         if is_corr:

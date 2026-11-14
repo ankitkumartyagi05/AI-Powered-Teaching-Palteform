@@ -1,17 +1,30 @@
 import time
-from collections import defaultdict
-from typing import Dict, List, Tuple
+from collections import defaultdict, deque
+from typing import Deque, Dict, List, Optional
 from fastapi import HTTPException, status
 
 
 class InMemoryRateLimiter:
-    """Sliding-window rate limiter with automatic expiration."""
+    """Sliding-window rate limiter with O(1) deque operations and bounded memory eviction."""
 
     def __init__(self):
-        # key -> list of timestamps
-        self._history: Dict[str, List[float]] = defaultdict(list)
+        # key -> deque of timestamps
+        self._history: Dict[str, Deque[float]] = defaultdict(deque)
         # key -> lock_until timestamp
         self._lockouts: Dict[str, float] = {}
+        self._last_cleanup: float = time.time()
+
+    def _evict_expired(self, now: float) -> None:
+        """Evict stale history and lockouts periodically to maintain O(active_keys) space complexity."""
+        if now - self._last_cleanup < 60:
+            return
+        self._last_cleanup = now
+        stale_keys = [k for k, q in self._history.items() if not q or (now - q[-1] > 3600)]
+        for k in stale_keys:
+            self._history.pop(k, None)
+        expired_locks = [k for k, until in self._lockouts.items() if until < now]
+        for k in expired_locks:
+            self._lockouts.pop(k, None)
 
     def check_rate_limit(
         self,
@@ -21,17 +34,19 @@ class InMemoryRateLimiter:
         error_message: str = "Too many requests. Please try again later.",
     ) -> None:
         now = time.time()
-        # Clean old timestamps
-        timestamps = [t for t in self._history[key] if now - t < window_seconds]
-        if len(timestamps) >= max_requests:
-            retry_after = int(window_seconds - (now - timestamps[0])) + 1
+        self._evict_expired(now)
+        queue = self._history[key]
+        cutoff = now - window_seconds
+        while queue and queue[0] <= cutoff:
+            queue.popleft()
+        if len(queue) >= max_requests:
+            retry_after = int(window_seconds - (now - queue[0])) + 1
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=error_message,
                 headers={"Retry-After": str(max(1, retry_after))},
             )
-        timestamps.append(now)
-        self._history[key] = timestamps
+        queue.append(now)
 
     def check_resend_cooldown(
         self,
@@ -40,6 +55,7 @@ class InMemoryRateLimiter:
         error_message: str = "Please wait before requesting another OTP.",
     ) -> None:
         now = time.time()
+        self._evict_expired(now)
         cooldown_key = f"cooldown:{identifier}"
         lock_until = self._lockouts.get(cooldown_key, 0)
         if now < lock_until:
@@ -58,6 +74,7 @@ class InMemoryRateLimiter:
         lockout_seconds: int = 900,  # 15 minutes lockout
     ) -> None:
         now = time.time()
+        self._evict_expired(now)
         lock_until = self._lockouts.get(identifier, 0)
         if now < lock_until:
             wait_remaining = int(lock_until - now) + 1
@@ -75,15 +92,18 @@ class InMemoryRateLimiter:
         window_seconds: int = 900,
     ) -> int:
         now = time.time()
+        self._evict_expired(now)
         key = f"fail:{identifier}"
-        timestamps = [t for t in self._history[key] if now - t < window_seconds]
-        timestamps.append(now)
-        self._history[key] = timestamps
-        if len(timestamps) >= max_failures:
+        queue = self._history[key]
+        cutoff = now - window_seconds
+        while queue and queue[0] <= cutoff:
+            queue.popleft()
+        queue.append(now)
+        if len(queue) >= max_failures:
             self._lockouts[identifier] = now + lockout_seconds
             self._history.pop(key, None)
             return 0  # 0 remaining
-        return max_failures - len(timestamps)
+        return max_failures - len(queue)
 
     def record_login_success(self, identifier: str) -> None:
         self._history.pop(f"fail:{identifier}", None)
@@ -92,6 +112,7 @@ class InMemoryRateLimiter:
     def reset(self) -> None:
         self._history.clear()
         self._lockouts.clear()
+        self._last_cleanup = time.time()
 
 
 limiter = InMemoryRateLimiter()

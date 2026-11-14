@@ -18,12 +18,13 @@ async def public_overview(reviews_limit: int = Query(6, ge=1, le=20), db: AsyncS
     total_videos = (
         await db.execute(select(func.count()).select_from(Video).where(Video.deleted_at.is_(None)))
     ).scalar_one()
-    total_reviews = (
-        await db.execute(select(func.count()).select_from(Review).where(Review.is_approved.is_(True)))
-    ).scalar_one()
-    avg_rating = (
-        await db.execute(select(func.avg(Review.rating)).where(Review.is_approved.is_(True)))
-    ).scalar_one()
+    rev_stats = (
+        await db.execute(
+            select(func.count(Review.id), func.avg(Review.rating)).where(Review.is_approved.is_(True))
+        )
+    ).one()
+    total_reviews = rev_stats[0]
+    avg_rating = rev_stats[1]
 
     reviews = (
         await db.execute(

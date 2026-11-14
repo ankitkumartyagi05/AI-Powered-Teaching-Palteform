@@ -18,6 +18,36 @@
       <main class="app-content">
         <div id="add-video-alert" class="alert hidden"></div>
 
+        <div id="import-success-card" class="card hidden mb-4" style="border: 2px solid var(--color-success, #10b981); background: rgba(16, 185, 129, 0.05); padding: 1.5rem; border-radius: var(--radius-lg, 12px);">
+          <div style="display: flex; align-items: flex-start; gap: 1.25rem;">
+            <div style="width: 48px; height: 48px; border-radius: 50%; background: rgba(16, 185, 129, 0.15); color: var(--color-success, #10b981); display: flex; align-items: center; justify-content: center; font-size: 1.75rem; flex-shrink: 0; font-weight: bold;">
+              ✓
+            </div>
+            <div style="flex: 1;">
+              <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap;">
+                <h3 id="success-card-title" style="margin: 0 0 0.35rem 0; color: var(--color-success, #10b981); font-size: 1.25rem;">
+                  Lecture Ready to Study!
+                </h3>
+                <span class="badge badge-success">Processing Complete</span>
+              </div>
+              <p id="success-card-desc" class="text-secondary" style="margin: 0 0 1.25rem 0; font-size: 0.95rem; line-height: 1.5;">
+                All AI topics, transcripts, 1-hour focus segments, diagrams, and notes are generated and ready for your session.
+              </p>
+              <div id="success-card-actions" style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center;">
+                <a id="btn-success-dashboard" href="./dashboard.html" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 0.4rem;">
+                  <span>📊</span> <span>Go to Dashboard</span>
+                </a>
+                <a id="btn-success-workspace" href="#" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 0.4rem;">
+                  <span>📖</span> <span>Start Learning in Workspace</span>
+                </a>
+                <a id="btn-success-lectures" href="./videos.html" class="btn btn-ghost" style="display: inline-flex; align-items: center; gap: 0.4rem;">
+                  <span>🎬</span> <span>My Lectures</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="dashboard-grid" style="margin-top:0;">
           <section class="card">
             <h3>Import YouTube Lecture</h3>

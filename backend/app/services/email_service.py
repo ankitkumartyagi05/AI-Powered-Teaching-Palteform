@@ -1,5 +1,9 @@
+import asyncio
 import html
 import logging
+import smtplib
+from email.message import EmailMessage
+from email.utils import formataddr
 from typing import Optional
 
 import httpx
@@ -221,6 +225,130 @@ async def send_resend_email(
         return False
 
 
+def _dispatch_smtp_sync(
+    host: str,
+    port: int,
+    user: Optional[str],
+    password: Optional[str],
+    from_name: str,
+    from_email: str,
+    to_email: str,
+    subject: str,
+    html_content: str,
+    plain_text: str,
+    use_tls: bool,
+    use_ssl: bool,
+    timeout: float = 15.0,
+) -> bool:
+    """Synchronous worker that connects, authenticates, and transmits via SMTP."""
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = formataddr((from_name, from_email))
+    msg["To"] = to_email
+    msg.set_content(plain_text)
+    msg.add_alternative(html_content, subtype="html")
+
+    clean_pwd = password.replace(" ", "") if password else ""
+
+    if use_ssl or port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=timeout) as server:
+            if user and clean_pwd:
+                server.login(user, clean_pwd)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(host, port, timeout=timeout) as server:
+            if use_tls or port == 587:
+                server.starttls()
+            if user and clean_pwd:
+                server.login(user, clean_pwd)
+            server.send_message(msg)
+    return True
+
+
+async def send_smtp_email(
+    to_email: str,
+    subject: str,
+    html_content: str,
+    plain_text: str,
+) -> bool:
+    """Dispatches transactional email via standard SMTP (e.g. Gmail, Amazon SES, SendGrid, custom server)."""
+    settings = get_settings()
+    host = settings.SMTP_HOST
+    port = settings.SMTP_PORT
+    user = settings.SMTP_USER
+    password = settings.SMTP_PASSWORD
+    from_name = settings.SMTP_FROM_NAME or "PathZeo Learning"
+    from_email = settings.SMTP_FROM_EMAIL or user or "no-reply@pathzeo.com"
+
+    if not host or not user or not password:
+        logger.warning(
+            "SMTP is not fully configured (host=%s, user=%s). Cannot dispatch email to %s.",
+            host,
+            user,
+            to_email,
+        )
+        return False
+
+    clean_to = to_email.strip()
+    try:
+        await asyncio.to_thread(
+            _dispatch_smtp_sync,
+            host=host,
+            port=port,
+            user=user,
+            password=password,
+            from_name=from_name,
+            from_email=from_email,
+            to_email=clean_to,
+            subject=subject,
+            html_content=html_content,
+            plain_text=plain_text,
+            use_tls=settings.SMTP_USE_TLS,
+            use_ssl=settings.SMTP_USE_SSL,
+        )
+        logger.info("Successfully delivered email via SMTP (%s:%s) to %s", host, port, clean_to)
+        return True
+    except Exception as exc:
+        logger.exception("Failed to send email via SMTP (%s:%s) to %s: %s", host, port, clean_to, exc)
+        return False
+
+
+async def send_email(
+    to_email: str,
+    subject: str,
+    html_content: str,
+    plain_text: str,
+) -> bool:
+    """Unified email dispatcher with automatic SMTP and Resend failover."""
+    settings = get_settings()
+    provider = (settings.EMAIL_PROVIDER or "smtp").lower().strip()
+
+    if provider == "smtp":
+        success = await send_smtp_email(to_email, subject, html_content, plain_text)
+        if success:
+            return True
+        if settings.Resend_Email:
+            logger.warning("SMTP failed. Falling back to Resend API for %s...", to_email)
+            return await send_resend_email(to_email, subject, html_content, plain_text)
+        return False
+    elif provider == "resend":
+        success = await send_resend_email(to_email, subject, html_content, plain_text)
+        if success:
+            return True
+        if settings.SMTP_USER and settings.SMTP_PASSWORD:
+            logger.warning("Resend failed. Falling back to SMTP for %s...", to_email)
+            return await send_smtp_email(to_email, subject, html_content, plain_text)
+        return False
+    else:  # auto
+        if settings.SMTP_USER and settings.SMTP_PASSWORD:
+            success = await send_smtp_email(to_email, subject, html_content, plain_text)
+            if success:
+                return True
+        if settings.Resend_Email:
+            return await send_resend_email(to_email, subject, html_content, plain_text)
+        return False
+
+
 async def send_password_reset_otp_email(
     to_email: str,
     otp_code: str,
@@ -254,7 +382,7 @@ async def send_password_reset_otp_email(
     )
 
     subject = f"{otp_code} is your PathZeo password reset code"
-    return await send_resend_email(to_email, subject, html_content, plain_text)
+    return await send_email(to_email, subject, html_content, plain_text)
 
 
 async def send_registration_otp_email(
@@ -262,7 +390,7 @@ async def send_registration_otp_email(
     otp_code: str,
     display_name: Optional[str] = None,
 ) -> bool:
-    """Sends 6-digit account registration confirmation OTP email via Resend API."""
+    """Sends 6-digit account registration confirmation OTP email via configured email provider."""
     settings = get_settings()
 
     html_content = build_email_template(
@@ -287,7 +415,7 @@ async def send_registration_otp_email(
     )
 
     subject = f"{otp_code} is your PathZeo account verification code"
-    return await send_resend_email(to_email, subject, html_content, plain_text)
+    return await send_email(to_email, subject, html_content, plain_text)
 
 
 async def send_email_change_otp_email(
@@ -295,7 +423,7 @@ async def send_email_change_otp_email(
     otp_code: str,
     display_name: Optional[str] = None,
 ) -> bool:
-    """Sends 6-digit email change confirmation OTP email to new address via Resend API."""
+    """Sends 6-digit email change confirmation OTP email to new address via configured email provider."""
     settings = get_settings()
 
     html_content = build_email_template(
@@ -320,7 +448,7 @@ async def send_email_change_otp_email(
     )
 
     subject = f"{otp_code} is your PathZeo email change code"
-    return await send_resend_email(to_email, subject, html_content, plain_text)
+    return await send_email(to_email, subject, html_content, plain_text)
 
 
 async def send_security_alert_email(
@@ -329,7 +457,7 @@ async def send_security_alert_email(
     event_details: str,
     display_name: Optional[str] = None,
 ) -> bool:
-    """Dispatches real security alerts (e.g., account lockouts, suspicious activity) via Resend API."""
+    """Dispatches real security alerts (e.g., account lockouts, suspicious activity) via configured provider."""
     settings = get_settings()
     escaped_title = html.escape(event_title)
     escaped_details = html.escape(event_details)
@@ -378,4 +506,4 @@ async def send_security_alert_email(
     )
 
     subject = f"Security Alert: {event_title} — PathZeo Learning"
-    return await send_resend_email(to_email, subject, html_content, plain_text)
+    return await send_email(to_email, subject, html_content, plain_text)

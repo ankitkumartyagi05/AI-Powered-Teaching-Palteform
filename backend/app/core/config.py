@@ -57,6 +57,17 @@ class Settings(BaseSettings):
     SSL_KEYFILE: Optional[str] = None
     SSL_CERTFILE: Optional[str] = None
 
+    # Email Delivery Configuration (SMTP & Resend)
+    EMAIL_PROVIDER: str = "smtp"
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USER: Optional[str] = None
+    SMTP_PASSWORD: Optional[str] = None
+    SMTP_USE_TLS: bool = True
+    SMTP_USE_SSL: bool = False
+    SMTP_FROM_NAME: str = "PathZeo Learning"
+    SMTP_FROM_EMAIL: Optional[str] = None
+
     # Resend Email Integration (exact variable name: Resend_Email)
     Resend_Email: Optional[str] = None
     RESEND_FROM: str = "PathZeo Learning <onboarding@resend.dev>"

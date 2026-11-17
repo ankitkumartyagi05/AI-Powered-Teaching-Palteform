@@ -16,20 +16,72 @@
     <div class="app-main">
       <header id="app-topbar"></header>
       <main class="app-content">
-        <div class="stats-grid mb-4">
-          <div class="card"><div class="text-muted">Total Users</div><div class="metric-value" id="adm-users">0</div></div>
-          <div class="card"><div class="text-muted">Lectures</div><div class="metric-value" id="adm-videos">0</div></div>
-          <div class="card"><div class="text-muted">Reviews</div><div class="metric-value" id="adm-reviews">0</div></div>
-          <div class="card"><div class="text-muted">Open Feedback</div><div class="metric-value" id="adm-feedback">0</div></div>
+        <!-- Header Banner -->
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1.5rem;">
+          <div>
+            <h1 style="font-size:1.6rem; font-weight:800; margin:0 0 0.25rem 0; display:flex; align-items:center; gap:0.5rem;">
+              <span>🛡️</span> Admin Console
+            </h1>
+            <p class="text-secondary" style="margin:0; font-size:0.9rem;">
+              Manage users, platform lectures, user reviews, and incoming support tickets in real-time.
+            </p>
+          </div>
+          <div style="display:flex; align-items:center; gap:0.6rem;">
+            <span class="badge badge-success" style="font-size:0.8rem; padding:0.35rem 0.75rem;">
+              <span class="status-pulse-dot"></span> System Online
+            </span>
+            <button type="button" class="btn btn-secondary btn-sm" id="admin-refresh-btn" title="Refresh metrics and data">
+              🔄 Refresh
+            </button>
+          </div>
         </div>
 
+        <!-- Metric Stat Cards -->
+        <div class="stats-grid mb-4">
+          <div class="card" style="display:flex; align-items:center; gap:1rem;">
+            <div style="width:46px; height:46px; border-radius:12px; background:rgba(2,132,199,0.12); color:#0284c7; display:flex; align-items:center; justify-content:center; font-size:1.4rem;">👥</div>
+            <div>
+              <div class="text-muted" style="font-size:0.82rem; font-weight:600;">Total Users</div>
+              <div class="metric-value" id="adm-users" style="font-size:1.6rem; line-height:1.2;">0</div>
+            </div>
+          </div>
+          <div class="card" style="display:flex; align-items:center; gap:1rem;">
+            <div style="width:46px; height:46px; border-radius:12px; background:rgba(16,185,129,0.12); color:#10b981; display:flex; align-items:center; justify-content:center; font-size:1.4rem;">🎬</div>
+            <div>
+              <div class="text-muted" style="font-size:0.82rem; font-weight:600;">Lectures</div>
+              <div class="metric-value" id="adm-videos" style="font-size:1.6rem; line-height:1.2;">0</div>
+            </div>
+          </div>
+          <div class="card" style="display:flex; align-items:center; gap:1rem;">
+            <div style="width:46px; height:46px; border-radius:12px; background:rgba(245,158,11,0.12); color:#f59e0b; display:flex; align-items:center; justify-content:center; font-size:1.4rem;">⭐</div>
+            <div>
+              <div class="text-muted" style="font-size:0.82rem; font-weight:600;">Reviews</div>
+              <div class="metric-value" id="adm-reviews" style="font-size:1.6rem; line-height:1.2;">0</div>
+            </div>
+          </div>
+          <div class="card" style="display:flex; align-items:center; gap:1rem;">
+            <div style="width:46px; height:46px; border-radius:12px; background:rgba(239,68,68,0.12); color:#ef4444; display:flex; align-items:center; justify-content:center; font-size:1.4rem;">📩</div>
+            <div>
+              <div class="text-muted" style="font-size:0.82rem; font-weight:600;">Open Feedback</div>
+              <div class="metric-value" id="adm-feedback" style="font-size:1.6rem; line-height:1.2;">0</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Management Workspaces Card -->
         <div class="card">
-          <div class="workspace-tabs" id="admin-tabs">
-            <button type="button" class="tab-btn active" data-tab="users">Users</button>
-            <button type="button" class="tab-btn" data-tab="feedback">Feedback</button>
-            <button type="button" class="tab-btn" data-tab="reviews">Reviews</button>
-            <button type="button" class="tab-btn" data-tab="messages">Support Messages</button>
-            <button type="button" class="tab-btn" data-tab="videos">All Lectures</button>
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; border-bottom:1px solid var(--border-color); padding-bottom:0.75rem; margin-bottom:1rem;">
+            <div class="workspace-tabs" id="admin-tabs" style="margin:0; border:none; padding:0;">
+              <button type="button" class="tab-btn active" data-tab="users">👥 Users</button>
+              <button type="button" class="tab-btn" data-tab="feedback">📩 Feedback</button>
+              <button type="button" class="tab-btn" data-tab="reviews">⭐ Reviews</button>
+              <button type="button" class="tab-btn" data-tab="messages">💬 Support Messages</button>
+              <button type="button" class="tab-btn" data-tab="videos">🎬 All Lectures</button>
+            </div>
+            <div id="admin-search-wrap" style="display:flex; align-items:center; gap:0.5rem; min-width:240px;">
+              <input type="text" id="admin-search-input" class="form-control form-control-sm" placeholder="Search..." style="font-size:0.85rem;" />
+              <button type="button" class="btn btn-secondary btn-sm" id="admin-search-btn">Search</button>
+            </div>
           </div>
           <div id="admin-tab-body" class="table-wrap">Loading...</div>
         </div>
@@ -39,4 +91,3 @@
   <script type="module" src="../js/pages/admin.js"></script>
 </body>
 </html>
-

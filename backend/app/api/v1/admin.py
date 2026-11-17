@@ -51,6 +51,7 @@ async def list_users(search: Optional[str] = None, _: User = Depends(require_adm
             "display_name": u.display_name,
             "role": u.role,
             "is_active": u.is_active,
+            "is_verified": getattr(u, "is_verified", True),
             "created_at": u.created_at,
         }
         for u in rows
@@ -70,7 +71,13 @@ async def update_user(
     for k, v in payload.model_dump(exclude_unset=True).items():
         setattr(u, k, v)
     await db.commit()
-    return {"id": u.id, "is_active": u.is_active, "role": u.role, "display_name": u.display_name}
+    return {
+        "id": u.id,
+        "is_active": u.is_active,
+        "is_verified": getattr(u, "is_verified", True),
+        "role": u.role,
+        "display_name": u.display_name,
+    }
 
 
 @router.delete("/users/{user_id}")

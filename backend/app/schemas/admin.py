@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 class AdminUserUpdateRequest(BaseModel):
     is_active: Optional[bool] = None
+    is_verified: Optional[bool] = None
     role: Optional[str] = Field(default=None, pattern="^(student|admin)$")
     display_name: Optional[str] = Field(default=None, min_length=2, max_length=120)
 

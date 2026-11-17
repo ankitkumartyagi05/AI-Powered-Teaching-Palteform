@@ -68,6 +68,13 @@ export async function requireAdmin() {
   const user = await requireAuth();
   if (!user) return null;
   if (!isAdmin() && user.role !== "admin") {
+    try {
+      const fresh = await getMe();
+      if (fresh && fresh.role === "admin") {
+        setUserProfile(fresh);
+        return fresh;
+      }
+    } catch {}
     window.location.replace(resolveFrontendUrl("pages/dashboard.html"));
     return null;
   }

@@ -3,6 +3,11 @@ from typing import Optional
 from pydantic import BaseModel, EmailStr, Field
 
 
+class CaptchaResponse(BaseModel):
+    captcha_id: str
+    captcha_svg: str
+
+
 class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
@@ -14,6 +19,8 @@ class RegisterRequest(BaseModel):
     guardian_email: Optional[EmailStr] = None
     agree_terms: bool = Field(default=True)
     guardian_consent_confirmed: Optional[bool] = None
+    captcha_id: Optional[str] = None
+    captcha_code: Optional[str] = None
 
 
 class LoginRequest(BaseModel):
@@ -21,6 +28,8 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
     totp_code: Optional[str] = Field(default=None, max_length=10)
     otp: Optional[str] = Field(default=None, max_length=10)
+    captcha_id: Optional[str] = None
+    captcha_code: Optional[str] = None
 
 
 class RefreshRequest(BaseModel):

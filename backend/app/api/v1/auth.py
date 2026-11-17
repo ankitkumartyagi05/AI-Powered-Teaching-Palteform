@@ -27,6 +27,7 @@ from app.core.oauth import pkce_store
 from app.core.security import hash_password, verify_password
 from app.models import User
 from app.schemas.auth import (
+    CaptchaResponse,
     ChangePasswordRequest,
     ConfirmEmailChange,
     DeleteAccountRequest,
@@ -45,6 +46,7 @@ from app.schemas.auth import (
     UserResponse,
     VerifyRegistrationOtpRequest,
 )
+from app.services.captcha_service import generate_captcha, verify_captcha
 from app.services.auth_service import (
     clear_secure_auth_cookies,
     clear_user_data,
@@ -67,6 +69,13 @@ from app.services.auth_service import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+@router.get("/captcha", response_model=CaptchaResponse)
+async def get_captcha():
+    """Generates a secure cryptographic alphanumeric CAPTCHA challenge."""
+    captcha_id, svg = generate_captcha()
+    return CaptchaResponse(captcha_id=captcha_id, captcha_svg=svg)
+
+
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 async def register(
     payload: RegisterRequest,
@@ -76,6 +85,9 @@ async def register(
     db: AsyncSession = Depends(get_db),
 ):
     ip = extract_client_ip(request)
+    ok, reason = verify_captcha(payload.captcha_id, payload.captcha_code)
+    if not ok:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reason)
     tokens = await register_user(db, payload, ip_address=ip, response=response, background_tasks=background_tasks)
     return tokens
 
@@ -113,6 +125,9 @@ async def login(
     db: AsyncSession = Depends(get_db),
 ):
     ip = extract_client_ip(request)
+    ok, reason = verify_captcha(payload.captcha_id, payload.captcha_code)
+    if not ok:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reason)
     return await login_user(
         db,
         payload.email,

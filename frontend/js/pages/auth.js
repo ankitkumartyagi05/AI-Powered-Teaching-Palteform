@@ -5,6 +5,7 @@ import { initDobCalendar } from "../utils/dob-calendar.js";
 import { redirectIfAuthenticated } from "../auth/guards.js";
 import { consumeSessionExpiredNotice } from "../auth/session.js";
 import {
+  getCaptcha,
   login,
   register,
   verifyRegistration,
@@ -46,14 +47,37 @@ function startCooldownTimer(buttonEl, label = "Resend Code", seconds = 60) {
 
 // Login page
 const loginForm = document.getElementById("login-form");
+let loginCaptchaId = "";
+
+async function loadLoginCaptcha() {
+  const wrap = document.getElementById("login-captcha-image-wrap");
+  const input = document.getElementById("login-captcha-input");
+  if (!wrap) return;
+  wrap.innerHTML = '<span class="text-muted" style="font-size:0.75rem;">Loading CAPTCHA...</span>';
+  if (input) input.value = "";
+  try {
+    const res = await getCaptcha();
+    loginCaptchaId = res.captcha_id;
+    wrap.innerHTML = res.captcha_svg;
+  } catch (err) {
+    wrap.innerHTML = '<span style="color:var(--color-danger); font-size:0.75rem;">Failed to load. Click 🔄</span>';
+  }
+}
+
 if (loginForm) {
   const params = new URLSearchParams(window.location.search);
   const expiredNotice = consumeSessionExpiredNotice() || (params.get("expired") === "1" ? "inactivity" : null);
   if (expiredNotice) {
-    showAlert("Your session expired after 5 minutes of inactivity for your protection. Please sign in to continue.", "warning");
+    showAlert("Your session expired after inactivity for your protection. Please sign in to continue.", "warning");
   }
 
   redirectIfAuthenticated();
+  loadLoginCaptcha();
+
+  const loginCaptchaRefresh = document.getElementById("login-captcha-refresh-btn");
+  loginCaptchaRefresh?.addEventListener("click", () => {
+    loadLoginCaptcha();
+  });
 
   const loginResendBtn = document.getElementById("login-resend-otp-btn");
   if (loginResendBtn) {
@@ -80,6 +104,7 @@ if (loginForm) {
     const totpInput = document.getElementById("login-totp");
     const otpGroup = document.getElementById("login-otp-group");
     const otpInput = document.getElementById("login-email-otp");
+    const captchaInput = document.getElementById("login-captcha-input");
 
     btn.disabled = true;
     const initialText = btn.textContent;
@@ -90,12 +115,15 @@ if (loginForm) {
       const password = document.getElementById("login-password").value;
       const totpVal = totpInput?.value.trim();
       const otpVal = otpInput?.value.trim();
+      const captchaVal = captchaInput?.value.trim();
 
       const res = await login({
         email,
         password,
         ...(totpVal ? { totp_code: totpVal } : {}),
         ...(otpVal ? { otp: otpVal } : {}),
+        captcha_id: loginCaptchaId,
+        captcha_code: captchaVal,
       });
 
       showToast("Signed in successfully.");
@@ -107,6 +135,7 @@ if (loginForm) {
         window.location.href = resolveFrontendUrl(target);
       }
     } catch (err) {
+      loadLoginCaptcha();
       const errMsg = err.message || "Invalid email or password.";
       if (
         errMsg.toLowerCase().includes("email verification required") ||
@@ -143,9 +172,32 @@ const registerForm = document.getElementById("register-form");
 const registerOtpSection = document.getElementById("register-otp-section");
 const registerOtpForm = document.getElementById("register-otp-form");
 let pendingRegistrationEmail = "";
+let registerCaptchaId = "";
+
+async function loadRegisterCaptcha() {
+  const wrap = document.getElementById("reg-captcha-image-wrap");
+  const input = document.getElementById("reg-captcha-input");
+  if (!wrap) return;
+  wrap.innerHTML = '<span class="text-muted" style="font-size:0.75rem;">Loading CAPTCHA...</span>';
+  if (input) input.value = "";
+  try {
+    const res = await getCaptcha();
+    registerCaptchaId = res.captcha_id;
+    wrap.innerHTML = res.captcha_svg;
+  } catch (err) {
+    wrap.innerHTML = '<span style="color:var(--color-danger); font-size:0.75rem;">Failed to load. Click 🔄</span>';
+  }
+}
 
 if (registerForm) {
   redirectIfAuthenticated();
+  loadRegisterCaptcha();
+
+  const regCaptchaRefresh = document.getElementById("reg-captcha-refresh-btn");
+  regCaptchaRefresh?.addEventListener("click", () => {
+    loadRegisterCaptcha();
+  });
+
   const guardianCard = document.getElementById("reg-guardian-card");
   const guardianInputs = ["reg-g-name", "reg-g-rel", "reg-g-phone", "reg-g-email"].map((id) =>
     document.getElementById(id)
@@ -183,12 +235,16 @@ if (registerForm) {
 
       const email = document.getElementById("reg-email").value.trim();
       const dob = dobWidget?.getValue() || null;
+      const captchaVal = document.getElementById("reg-captcha-input")?.value.trim();
+
       const payload = {
         display_name: document.getElementById("reg-name").value.trim(),
         email,
         password: document.getElementById("reg-password").value,
         agree_terms: true,
         ...(dob ? { date_of_birth: dob } : {}),
+        captcha_id: registerCaptchaId,
+        captcha_code: captchaVal,
       };
       if (guardianCard && !guardianCard.classList.contains("hidden")) {
         const gConsent = document.getElementById("reg-g-consent");
@@ -227,6 +283,7 @@ if (registerForm) {
       }
       showAlert("A 6-digit verification code has been dispatched to your email. Enter it below to activate your account.", "info");
     } catch (err) {
+      loadRegisterCaptcha();
       showAlert(err.message || "Could not create account.");
       btn.disabled = false;
     }
@@ -273,6 +330,7 @@ if (registerForm) {
     backBtn?.addEventListener("click", () => {
       registerOtpSection?.classList.add("hidden");
       registerForm?.classList.remove("hidden");
+      loadRegisterCaptcha();
       document.getElementById("reg-submit-btn").disabled = false;
       alertEl?.classList.add("hidden");
     });

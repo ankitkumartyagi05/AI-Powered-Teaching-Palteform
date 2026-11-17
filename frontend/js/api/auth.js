@@ -1,6 +1,10 @@
 import { apiGet, apiPost, apiPut, apiDelete } from "./client.js";
 import { getRefreshToken, setSession, clearSession, setUserProfile } from "../auth/session.js";
 
+export async function getCaptcha() {
+  return await apiGet("/auth/captcha");
+}
+
 export async function register(payload) {
   const data = await apiPost("/auth/register", payload);
   // If the account starts already verified (e.g. dev mode), establish session

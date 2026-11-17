@@ -54,6 +54,19 @@
             </div>
           </div>
 
+          <div class="form-group" id="login-captcha-group">
+            <label class="form-label" for="login-captcha-input">Security Verification</label>
+            <div style="display:flex; align-items:center; gap:0.6rem; margin-bottom:0.5rem;">
+              <div id="login-captcha-image-wrap" style="flex-shrink:0; min-height:46px; min-width:160px; display:flex; align-items:center; justify-content:center; background:#f1f5f9; border-radius:6px;">
+                <span class="text-muted" style="font-size:0.75rem;">Loading CAPTCHA...</span>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="login-captcha-refresh-btn" title="Refresh CAPTCHA code" style="padding:0.4rem 0.6rem; font-size:1.1rem; line-height:1;">
+                🔄
+              </button>
+            </div>
+            <input id="login-captcha-input" class="form-control" type="text" required maxlength="10" placeholder="Enter characters above" autocomplete="off" autocorrect="off" autocapitalize="characters" style="letter-spacing:0.15em; font-weight:700; text-transform:uppercase;" />
+          </div>
+
           <div id="login-totp-group" class="form-group hidden">
             <label class="form-label" for="login-totp">Authenticator 6-Digit Code (MFA)</label>
             <input id="login-totp" class="form-control" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="8" autocomplete="one-time-code" placeholder="123456" />

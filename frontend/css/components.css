@@ -108,6 +108,7 @@ article.card:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 0.75rem;
   margin-bottom: 1rem;
 }
@@ -571,11 +572,53 @@ article.card:hover {
   select,
   textarea {
     font-size: 16px !important; /* Prevents iOS Safari auto-zoom on input focus */
+    min-height: 44px; /* Mobile touch target standard */
+  }
+
+  .btn {
+    min-height: 42px;
+  }
+
+  .btn-sm {
+    min-height: 36px;
   }
 
   .table-wrap {
+    width: 100%;
+    overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
   }
+
+  .data-table {
+    min-width: 600px; /* Prevents column text squishing on mobile */
+  }
+
+  .modal-card {
+    width: min(580px, 95vw);
+    max-height: 90vh;
+    max-height: 90dvh;
+  }
+}
+
+/* Captcha Responsive Scaling across all viewports */
+#login-captcha-group,
+#reg-captcha-group {
+  width: 100%;
+}
+
+#login-captcha-image-wrap,
+#reg-captcha-image-wrap {
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+
+#login-captcha-image-wrap svg,
+#reg-captcha-image-wrap svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
 }
 
 @media (max-width: 480px) {
@@ -594,6 +637,7 @@ article.card:hover {
   .modal-card {
     padding: 1.15rem;
     max-height: 90vh;
+    max-height: 90dvh;
     overflow-y: auto;
   }
 
@@ -606,6 +650,21 @@ article.card:hover {
   .api-status-pill {
     padding: 0.35rem 0.65rem;
     font-size: 0.72rem;
+  }
+
+  #pz-cookie-banner {
+    bottom: 10px !important;
+    left: 10px !important;
+    right: 10px !important;
+    padding: 14px !important;
+  }
+
+  .auth-card {
+    padding: 1.25rem 1rem !important;
+  }
+
+  .brand-logo img {
+    height: 32px;
   }
 }
 

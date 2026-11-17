@@ -25,6 +25,13 @@
       padding: 1.25rem;
       margin-bottom: 2rem;
     }
+    @media (max-width: 640px) {
+      .grv-container {
+        padding: 1.25rem 1rem;
+        margin: 1rem auto 2rem;
+      }
+      .grv-container h1 { font-size: 1.6rem; }
+    }
   </style>
 </head>
 <body>
@@ -40,7 +47,7 @@
 
       <div class="officer-banner">
         <h3 style="color:#38bdf8; margin-top:0;">Statutory Grievance Redressal Officer Details</h3>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem; font-size:0.925rem; margin-top:0.75rem;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap:0.5rem; font-size:0.925rem; margin-top:0.75rem;">
           <div><strong>Officer Name:</strong> Mr. Ankit Kumar Tyagi</div>
           <div><strong>Designation:</strong> Data Protection &amp; Grievance Officer</div>
           <div><strong>Official Email:</strong> <a href="mailto:privacy@pathzeo.com">privacy@pathzeo.com</a></div>
@@ -64,7 +71,7 @@
         <h3 class="mb-2">File a New Privacy Grievance</h3>
         <div id="grv-alert" class="alert hidden"></div>
         <form id="grievance-form">
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.85rem;">
+          <div class="form-grid-2">
             <div class="form-group">
               <label class="form-label" for="grv-name">Your Full Name</label>
               <input id="grv-name" class="form-control" type="text" required placeholder="Full Name" />
@@ -75,7 +82,7 @@
             </div>
           </div>
 
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.85rem;">
+          <div class="form-grid-2">
             <div class="form-group">
               <label class="form-label" for="grv-category">Grievance Category</label>
               <select id="grv-category" class="form-control" required>
@@ -178,7 +185,7 @@
 
         trackBox.innerHTML = `
           <h4 style="color:#38bdf8; margin-top:0;">Ticket: ${escapeHtml(data.ticket_number)}</h4>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem; font-size:0.9rem;">
+          <div class="form-grid-2" style="font-size:0.9rem; gap:0.5rem;">
             <div><strong>Status:</strong> <span class="badge ${data.status === 'resolved' ? 'badge-success' : 'badge-warning'}">${escapeHtml(data.status.toUpperCase())}</span></div>
             <div><strong>Category:</strong> ${escapeHtml(data.category)}</div>
             <div><strong>Subject:</strong> ${escapeHtml(data.subject)}</div>

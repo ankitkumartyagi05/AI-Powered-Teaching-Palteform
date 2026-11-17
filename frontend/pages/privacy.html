@@ -28,6 +28,14 @@
     .legal-table th, .legal-table td { padding: 10px 14px; border: 1px solid var(--border-color); text-align: left; font-size: 0.9rem; }
     .legal-table th { background: rgba(15, 23, 42, 0.6); font-weight: 600; }
     .notice-box { background: rgba(14, 165, 233, 0.1); border-left: 4px solid #0284c7; padding: 1rem 1.25rem; border-radius: 6px; margin: 1.5rem 0; font-size: 0.925rem; }
+    @media (max-width: 640px) {
+      .legal-container {
+        padding: 1.25rem 1rem;
+        margin: 1rem auto 2rem;
+      }
+      .legal-container h1 { font-size: 1.6rem; }
+      .legal-table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    }
   </style>
 </head>
 <body>

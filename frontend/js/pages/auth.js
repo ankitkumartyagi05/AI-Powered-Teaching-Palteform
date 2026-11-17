@@ -4,7 +4,14 @@ import { initPasswordToggles } from "../utils/password-toggle.js";
 import { initDobCalendar } from "../utils/dob-calendar.js";
 import { redirectIfAuthenticated } from "../auth/guards.js";
 import { consumeSessionExpiredNotice } from "../auth/session.js";
-import { login, register, forgotPassword, resetPassword } from "../api/auth.js";
+import {
+  login,
+  register,
+  verifyRegistration,
+  resendRegistrationOtp,
+  forgotPassword,
+  resetPassword,
+} from "../api/auth.js";
 import { resolveFrontendUrl } from "../utils/paths.js";
 import { showToast } from "../components/toast.js";
 
@@ -20,6 +27,23 @@ function showAlert(msg, type = "danger") {
   alertEl.classList.remove("hidden");
 }
 
+function startCooldownTimer(buttonEl, label = "Resend Code", seconds = 60) {
+  if (!buttonEl) return;
+  buttonEl.disabled = true;
+  let remaining = seconds;
+  buttonEl.textContent = `Resend in ${remaining}s`;
+  const interval = setInterval(() => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      clearInterval(interval);
+      buttonEl.disabled = false;
+      buttonEl.textContent = label;
+    } else {
+      buttonEl.textContent = `Resend in ${remaining}s`;
+    }
+  }, 1000);
+}
+
 // Login page
 const loginForm = document.getElementById("login-form");
 if (loginForm) {
@@ -30,20 +54,48 @@ if (loginForm) {
   }
 
   redirectIfAuthenticated();
+
+  const loginResendBtn = document.getElementById("login-resend-otp-btn");
+  if (loginResendBtn) {
+    loginResendBtn.addEventListener("click", async () => {
+      const email = document.getElementById("login-email")?.value.trim();
+      if (!email) {
+        showAlert("Please enter your email address first.");
+        return;
+      }
+      try {
+        await resendRegistrationOtp(email);
+        showAlert("A fresh 6-digit verification code has been dispatched to your email.", "info");
+        startCooldownTimer(loginResendBtn, "Resend Code", 60);
+      } catch (err) {
+        showAlert(err.message || "Could not resend verification code.");
+      }
+    });
+  }
+
   loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = document.getElementById("login-submit-btn");
     const totpGroup = document.getElementById("login-totp-group");
     const totpInput = document.getElementById("login-totp");
+    const otpGroup = document.getElementById("login-otp-group");
+    const otpInput = document.getElementById("login-email-otp");
+
     btn.disabled = true;
     alertEl?.classList.add("hidden");
     try {
+      const email = document.getElementById("login-email").value.trim();
+      const password = document.getElementById("login-password").value;
       const totpVal = totpInput?.value.trim();
+      const otpVal = otpInput?.value.trim();
+
       const res = await login({
-        email: document.getElementById("login-email").value.trim(),
-        password: document.getElementById("login-password").value,
+        email,
+        password,
         ...(totpVal ? { totp_code: totpVal } : {}),
+        ...(otpVal ? { otp: otpVal } : {}),
       });
+
       showToast("Signed in successfully.");
       const returnUrl = params.get("return_url");
       if (returnUrl) {
@@ -55,6 +107,19 @@ if (loginForm) {
     } catch (err) {
       const errMsg = err.message || "Invalid email or password.";
       if (
+        errMsg.toLowerCase().includes("email verification required") ||
+        errMsg.toLowerCase().includes("verification code")
+      ) {
+        if (otpGroup) {
+          otpGroup.classList.remove("hidden");
+          otpInput?.focus();
+          btn.textContent = "Verify & Sign In →";
+          if (loginResendBtn) {
+            startCooldownTimer(loginResendBtn, "Resend Code", 60);
+          }
+        }
+        showAlert(errMsg, "info");
+      } else if (
         (errMsg.toLowerCase().includes("mfa") || errMsg.toLowerCase().includes("totp")) &&
         totpGroup
       ) {
@@ -71,6 +136,10 @@ if (loginForm) {
 
 // Register page
 const registerForm = document.getElementById("register-form");
+const registerOtpSection = document.getElementById("register-otp-section");
+const registerOtpForm = document.getElementById("register-otp-form");
+let pendingRegistrationEmail = "";
+
 if (registerForm) {
   redirectIfAuthenticated();
   const guardianCard = document.getElementById("reg-guardian-card");
@@ -108,10 +177,11 @@ if (registerForm) {
         return;
       }
 
+      const email = document.getElementById("reg-email").value.trim();
       const dob = dobWidget?.getValue() || null;
       const payload = {
         display_name: document.getElementById("reg-name").value.trim(),
-        email: document.getElementById("reg-email").value.trim(),
+        email,
         password: document.getElementById("reg-password").value,
         agree_terms: true,
         ...(dob ? { date_of_birth: dob } : {}),
@@ -129,14 +199,80 @@ if (registerForm) {
         payload.guardian_email = document.getElementById("reg-g-email").value.trim() || null;
         payload.guardian_consent_confirmed = true;
       }
-      await register(payload);
-      showToast("Welcome to PathZeo Learning!");
-      window.location.href = resolveFrontendUrl("pages/dashboard.html");
+
+      const res = await register(payload);
+      pendingRegistrationEmail = email;
+
+      // If account is already verified (e.g. dev environment), redirect immediately
+      if (res?.user?.is_verified) {
+        showToast("Welcome to PathZeo Learning!");
+        window.location.href = resolveFrontendUrl("pages/dashboard.html");
+        return;
+      }
+
+      // Step 3-5: Display OTP verification screen
+      registerForm.classList.add("hidden");
+      if (registerOtpSection) {
+        registerOtpSection.classList.remove("hidden");
+        const emailLabel = document.getElementById("reg-otp-email-label");
+        if (emailLabel) emailLabel.textContent = email;
+        const otpInput = document.getElementById("reg-otp-input");
+        otpInput?.focus();
+        const resendBtn = document.getElementById("reg-otp-resend-btn");
+        startCooldownTimer(resendBtn, "Resend Code", 60);
+      }
+      showAlert("A 6-digit verification code has been dispatched to your email. Enter it below to activate your account.", "info");
     } catch (err) {
       showAlert(err.message || "Could not create account.");
       btn.disabled = false;
     }
   });
+
+  // OTP Verification Form Submission
+  if (registerOtpForm) {
+    registerOtpForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("reg-otp-submit-btn");
+      const otpInput = document.getElementById("reg-otp-input");
+      const otp = otpInput?.value.trim();
+
+      if (!otp || otp.length < 6) {
+        showAlert("Please enter the full 6-digit verification code.");
+        return;
+      }
+
+      btn.disabled = true;
+      alertEl?.classList.add("hidden");
+      try {
+        await verifyRegistration({ email: pendingRegistrationEmail, otp });
+        showToast("Account activated successfully! Welcome to PathZeo Learning.");
+        window.location.href = resolveFrontendUrl("pages/dashboard.html");
+      } catch (err) {
+        showAlert(err.message || "Invalid or expired verification code.");
+        btn.disabled = false;
+      }
+    });
+
+    const resendBtn = document.getElementById("reg-otp-resend-btn");
+    resendBtn?.addEventListener("click", async () => {
+      if (!pendingRegistrationEmail) return;
+      try {
+        await resendRegistrationOtp(pendingRegistrationEmail);
+        showAlert("A fresh 6-digit verification code has been sent to your email.", "info");
+        startCooldownTimer(resendBtn, "Resend Code", 60);
+      } catch (err) {
+        showAlert(err.message || "Could not resend verification code.");
+      }
+    });
+
+    const backBtn = document.getElementById("reg-otp-back-btn");
+    backBtn?.addEventListener("click", () => {
+      registerOtpSection?.classList.add("hidden");
+      registerForm?.classList.remove("hidden");
+      document.getElementById("reg-submit-btn").disabled = false;
+      alertEl?.classList.add("hidden");
+    });
+  }
 }
 
 // Forgot & Reset Password page

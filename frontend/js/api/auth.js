@@ -3,8 +3,23 @@ import { getRefreshToken, setSession, clearSession, setUserProfile } from "../au
 
 export async function register(payload) {
   const data = await apiPost("/auth/register", payload);
-  setSession(data);
+  // If the account starts already verified (e.g. dev mode), establish session
+  if (data?.user?.is_verified && data?.access_token) {
+    setSession(data);
+  }
   return data;
+}
+
+export async function verifyRegistration(payload) {
+  const data = await apiPost("/auth/register/verify-otp", payload);
+  if (data?.access_token) {
+    setSession(data);
+  }
+  return data;
+}
+
+export async function resendRegistrationOtp(email) {
+  return await apiPost("/auth/register/resend-otp", { email });
 }
 
 export async function login(payload) {

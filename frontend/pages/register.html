@@ -110,6 +110,31 @@
           <button type="submit" class="btn btn-primary btn-block btn-lg" id="reg-submit-btn">Create Account →</button>
         </form>
 
+        <div id="register-otp-section" class="hidden">
+          <div style="text-align:center; margin-bottom:1.25rem;">
+            <div style="display:inline-flex; align-items:center; justify-content:center; width:52px; height:52px; border-radius:50%; background:rgba(2,132,199,0.15); color:#38bdf8; font-size:1.6rem; margin-bottom:0.75rem;">✉</div>
+            <h3 style="margin:0 0 0.35rem;">Verify Your Email</h3>
+            <p class="text-secondary" style="font-size:0.875rem; margin:0;">
+              We sent a 6-digit verification code to <br /><strong id="reg-otp-email-label" style="color:var(--text-primary);"></strong>
+            </p>
+          </div>
+
+          <form id="register-otp-form">
+            <div class="form-group">
+              <label class="form-label" for="reg-otp-input" style="text-align:center;">6-Digit Verification Code</label>
+              <input id="reg-otp-input" class="form-control" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code" placeholder="123456" style="text-align:center; font-size:1.6rem; letter-spacing:0.35em; font-family:monospace; padding:0.75rem;" />
+              <span class="form-help" style="text-align:center;">Code expires in 5 minutes. Check Spam/Junk if not in Inbox.</span>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block btn-lg" id="reg-otp-submit-btn">Verify &amp; Activate Account →</button>
+          </form>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:1.25rem; font-size:0.85rem;">
+            <button type="button" class="btn btn-ghost btn-sm" id="reg-otp-resend-btn" style="color:#38bdf8;">Resend Code</button>
+            <button type="button" class="btn btn-ghost btn-sm text-secondary" id="reg-otp-back-btn">← Edit Details</button>
+          </div>
+        </div>
+
         <p class="text-secondary mt-3" style="text-align:center; font-size:0.9rem;">
           Already have an account? <a href="./login.html">Sign in</a>
         </p>

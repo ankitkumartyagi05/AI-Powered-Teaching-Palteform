@@ -1,6 +1,7 @@
 import logging
 import secrets
 import time
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,7 @@ def user_to_response(user: User) -> UserResponse:
         display_name=user.display_name,
         role=user.role,
         is_active=user.is_active,
+        is_verified=bool(getattr(user, "is_verified", True)),
         totp_enabled=bool(user.totp_enabled),
         avatar_url=avatar_url,
         date_of_birth=user.date_of_birth,
@@ -164,32 +166,108 @@ def generate_recovery_otp() -> str:
     return f"{secrets.randbelow(900000) + 100000}"
 
 
-_registration_otps: Dict[str, Tuple[str, float]] = {}
+@dataclass
+class OtpEntry:
+    token_hash: str
+    expires_at: float
+    attempts: int = 0
+    max_attempts: int = 5
+    purpose: str = "signup"
 
 
-def store_registration_otp(email: str, otp: str, expire_minutes: int = 15) -> None:
+_active_otps: Dict[str, OtpEntry] = {}
+_registration_otps: Dict[str, Tuple[str, float]] = {}  # Compatibility reference
+
+
+def store_verification_otp(
+    email: str,
+    otp: str,
+    purpose: str = "signup",
+    expire_minutes: int = 5,
+    max_attempts: int = 5,
+) -> None:
+    """Stores SHA-256 hashed OTP in memory with 5-minute expiry and attempt limit."""
     now = time.time()
-    # Bounded space complexity: purge expired OTPs if dictionary grows
-    if len(_registration_otps) > 50:
-        stale = [e for e, (_, exp) in _registration_otps.items() if exp < now]
-        for e in stale:
-            _registration_otps.pop(e, None)
-    _registration_otps[email.strip().lower()] = (hash_token(otp.strip()), now + (expire_minutes * 60))
+    norm_email = email.strip().lower()
+    key = f"{purpose}:{norm_email}"
+
+    # Purge stale expired OTPs to prevent memory leaks
+    if len(_active_otps) > 100:
+        stale = [k for k, v in _active_otps.items() if v.expires_at < now]
+        for k in stale:
+            _active_otps.pop(k, None)
+
+    hashed = hash_token(otp.strip())
+    expires = now + (expire_minutes * 60)
+    _active_otps[key] = OtpEntry(
+        token_hash=hashed,
+        expires_at=expires,
+        attempts=0,
+        max_attempts=max_attempts,
+        purpose=purpose,
+    )
+    # Also maintain compatibility mapping
+    _registration_otps[norm_email] = (hashed, expires)
+
+
+def verify_otp_code(email: str, otp: str, purpose: str = "signup") -> Tuple[bool, str]:
+    """
+    Verifies a 6-digit OTP code against its SHA-256 hash.
+    Enforces 5-minute expiry and maximum 5 incorrect attempts.
+    Deletes the OTP immediately upon successful verification to prevent reuse.
+    """
+    now = time.time()
+    norm_email = email.strip().lower()
+    key = f"{purpose}:{norm_email}"
+
+    entry = _active_otps.get(key)
+    # Fallback to legacy dictionary if not in _active_otps
+    if not entry:
+        stored = _registration_otps.get(norm_email)
+        if not stored:
+            return False, "No verification code found. Please request a new code."
+        exp_hash, exp_time = stored
+        if now > exp_time:
+            _registration_otps.pop(norm_email, None)
+            return False, "Verification code has expired. Please request a new code."
+        if exp_hash == hash_token(otp.strip()):
+            _registration_otps.pop(norm_email, None)
+            return True, "Verification successful."
+        return False, "Invalid verification code."
+
+    if now > entry.expires_at:
+        _active_otps.pop(key, None)
+        _registration_otps.pop(norm_email, None)
+        return False, "Verification code has expired. Please request a new code."
+
+    if entry.attempts >= entry.max_attempts:
+        _active_otps.pop(key, None)
+        _registration_otps.pop(norm_email, None)
+        return False, "Maximum verification attempts (5) exceeded. Please request a new code."
+
+    if entry.token_hash == hash_token(otp.strip()):
+        # Correct OTP! Prevent OTP reuse
+        _active_otps.pop(key, None)
+        _registration_otps.pop(norm_email, None)
+        return True, "Verification successful."
+
+    entry.attempts += 1
+    remaining = entry.max_attempts - entry.attempts
+    if remaining <= 0:
+        _active_otps.pop(key, None)
+        _registration_otps.pop(norm_email, None)
+        return False, "Maximum verification attempts exceeded. Please request a new code."
+
+    return False, f"Invalid verification code. {remaining} attempt(s) remaining."
+
+
+def store_registration_otp(email: str, otp: str, expire_minutes: int = 5) -> None:
+    store_verification_otp(email, otp, purpose="signup", expire_minutes=expire_minutes)
 
 
 def verify_registration_otp_code(email: str, otp: str) -> bool:
-    now = time.time()
-    stored = _registration_otps.get(email.strip().lower())
-    if not stored:
-        return False
-    expected_hash, expires_at = stored
-    if now > expires_at:
-        _registration_otps.pop(email.strip().lower(), None)
-        return False
-    if expected_hash == hash_token(otp.strip()):
-        _registration_otps.pop(email.strip().lower(), None)
-        return True
-    return False
+    ok, _ = verify_otp_code(email, otp, purpose="signup")
+    return ok
 
 
 async def register_user(
@@ -205,54 +283,74 @@ async def register_user(
 
     existing = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
     if existing:
-        log_security_event("AUTH_REGISTER_FAIL", "register", "duplicate_email", email=email, ip_address=ip_address)
-        # Prevent email enumeration or duplicate conflict
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered.")
+        if getattr(existing, "is_verified", True):
+            log_security_event("AUTH_REGISTER_FAIL", "register", "duplicate_email", email=email, ip_address=ip_address)
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered. Please sign in.")
+        # Existing unverified registration: update details for pending activation
+        user = existing
+        user.password_hash = hash_password(data.password)
+        user.display_name = data.display_name.strip()
+        if data.date_of_birth:
+            user.date_of_birth = data.date_of_birth
+        user.guardian_name = data.guardian_name
+        user.guardian_relationship = data.guardian_relationship
+        user.guardian_phone = data.guardian_phone
+        user.guardian_email = str(data.guardian_email) if data.guardian_email else None
+    else:
+        if getattr(data, "agree_terms", True) is False:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="You must accept the Terms and Conditions and acknowledge the Privacy Policy to create an account.",
+            )
 
-    if getattr(data, "agree_terms", True) is False:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="You must accept the Terms and Conditions and acknowledge the Privacy Policy to create an account.",
+        validate_dob_and_guardian(data.date_of_birth, data.guardian_name, data.guardian_relationship, data.guardian_phone)
+
+        # Accounts start unverified in production or when REQUIRE_EMAIL_VERIFICATION is active
+        is_verified_initial = False if (settings.is_production or settings.REQUIRE_EMAIL_VERIFICATION) else True
+
+        user = User(
+            email=email,
+            password_hash=hash_password(data.password),
+            display_name=data.display_name.strip(),
+            date_of_birth=data.date_of_birth,
+            guardian_name=data.guardian_name,
+            guardian_relationship=data.guardian_relationship,
+            guardian_phone=data.guardian_phone,
+            guardian_email=str(data.guardian_email) if data.guardian_email else None,
+            is_verified=is_verified_initial,
         )
+        db.add(user)
+        await db.flush()
 
-    validate_dob_and_guardian(data.date_of_birth, data.guardian_name, data.guardian_relationship, data.guardian_phone)
-
-    user = User(
-        email=email,
-        password_hash=hash_password(data.password),
-        display_name=data.display_name.strip(),
-        date_of_birth=data.date_of_birth,
-        guardian_name=data.guardian_name,
-        guardian_relationship=data.guardian_relationship,
-        guardian_phone=data.guardian_phone,
-        guardian_email=str(data.guardian_email) if data.guardian_email else None,
-    )
-    db.add(user)
-    await db.flush()
-
-    # Record statutory DPDP Act, 2023 Consent Audit Trail
-    terms_consent = ConsentRecord(
-        user_id=user.id,
-        consent_type="terms_and_privacy",
-        policy_version="2026.1",
-        is_given=True,
-        ip_address=ip_address,
-    )
-    db.add(terms_consent)
-    user_age = compute_age(data.date_of_birth)
-    if user_age is not None and user_age < 18:
-        guardian_consent = ConsentRecord(
+        # Record statutory DPDP Act, 2023 Consent Audit Trail
+        terms_consent = ConsentRecord(
             user_id=user.id,
-            consent_type="parental_guardian_consent",
+            consent_type="terms_and_privacy",
             policy_version="2026.1",
             is_given=True,
             ip_address=ip_address,
         )
-        db.add(guardian_consent)
+        db.add(terms_consent)
+        user_age = compute_age(data.date_of_birth)
+        if user_age is not None and user_age < 18:
+            guardian_consent = ConsentRecord(
+                user_id=user.id,
+                consent_type="parental_guardian_consent",
+                policy_version="2026.1",
+                is_given=True,
+                ip_address=ip_address,
+            )
+            db.add(guardian_consent)
 
-    # Generate and store registration confirmation OTP
+    # Generate and store registration confirmation OTP (5-minute expiry, max 5 attempts)
     reg_otp = generate_recovery_otp()
-    store_registration_otp(email, reg_otp, expire_minutes=settings.OTP_EXPIRE_MINUTES)
+    store_verification_otp(
+        email,
+        reg_otp,
+        purpose="signup",
+        expire_minutes=settings.OTP_EXPIRE_MINUTES,
+        max_attempts=settings.MAX_OTP_ATTEMPTS,
+    )
 
     # Dispatch real registration verification email via SMTP
     if background_tasks:
@@ -269,9 +367,12 @@ async def login_user(
     email: str,
     password: str,
     totp_code: Optional[str] = None,
+    otp: Optional[str] = None,
     ip_address: str = "unknown",
     response: Optional[Response] = None,
+    background_tasks: Optional[BackgroundTasks] = None,
 ) -> TokenResponse:
+    settings = get_settings()
     norm_email = email.strip().lower()
 
     # Rate limiting & brute force lockout protection
@@ -299,6 +400,38 @@ async def login_user(
     if not user.is_active:
         log_security_event("AUTH_LOGIN_DEACTIVATED", "login", "disabled_account", user_id=user.id, email=norm_email)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled.")
+
+    # Requirement 4.3: If email is not verified, require OTP verification
+    email_verification_enforced = settings.is_production or settings.REQUIRE_EMAIL_VERIFICATION
+    if email_verification_enforced and not getattr(user, "is_verified", True):
+        if otp:
+            ok, reason = verify_otp_code(norm_email, otp, purpose="signup")
+            if not ok:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reason)
+            user.is_verified = True
+            await db.commit()
+            await db.refresh(user)
+            log_security_event("AUTH_LOGIN_VERIFIED", "login_verify", "verified_during_login", user_id=user.id, email=norm_email)
+        else:
+            try:
+                limiter.check_resend_cooldown(f"reg:{norm_email}", cooldown_seconds=settings.OTP_COOLDOWN_SECONDS)
+                reg_otp = generate_recovery_otp()
+                store_verification_otp(
+                    norm_email,
+                    reg_otp,
+                    purpose="signup",
+                    expire_minutes=settings.OTP_EXPIRE_MINUTES,
+                    max_attempts=settings.MAX_OTP_ATTEMPTS,
+                )
+                # Must directly await email transmission because HTTPException prevents background_tasks execution
+                await send_registration_otp_email(user.email, reg_otp, user.display_name)
+            except HTTPException:
+                pass  # Cooldown active; previous unexpired OTP remains valid
+
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Email verification required. A 6-digit verification code has been sent to your email.",
+            )
 
     # Administrator MFA Enforcement & User MFA Check
     is_admin = user.role == "admin"
@@ -433,7 +566,7 @@ async def create_password_reset(
         db.add(PasswordResetToken(user_id=user.id, token_hash=hash_token(raw_token), expires_at=expires))
         await db.commit()
         log_security_event("AUTH_RESET_REQUESTED", "forgot_password", "token_created", user_id=user.id, ip_address=ip_address)
-        logger.info("[DEV_PASSWORD_RESET] Generated recovery OTP for %s: %s", user.email, raw_token)
+        logger.info("Generated recovery OTP token for %s", user.email)
 
         # Dispatch real password reset email via SMTP
         if background_tasks:
@@ -509,19 +642,38 @@ async def initiate_email_change(
     return {"message": "Verification token sent to new email address."}
 
 
-async def verify_registration_account(db: AsyncSession, email: str, otp: str, ip_address: str = "unknown") -> dict:
-    """Verifies registration OTP for user account activation."""
+async def verify_registration_account(
+    db: AsyncSession,
+    email: str,
+    otp: str,
+    ip_address: str = "unknown",
+    response: Optional[Response] = None,
+) -> dict:
+    """Verifies registration OTP for user account activation, marks verified, issues session tokens."""
     limiter.check_rate_limit(f"reg_verify:{ip_address}", max_requests=10, window_seconds=300)
     norm_email = email.strip().lower()
     user = (await db.execute(select(User).where(User.email == norm_email))).scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User account not found.")
 
-    if not verify_registration_otp_code(norm_email, otp):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired verification OTP.")
+    ok, reason = verify_otp_code(norm_email, otp, purpose="signup")
+    if not ok:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid or expired verification OTP. {reason}")
+
+    user.is_verified = True
+    user.is_active = True
+    await db.commit()
+    await db.refresh(user)
 
     log_security_event("AUTH_EMAIL_VERIFIED", "register_verify", "verified", user_id=user.id, email=norm_email, ip_address=ip_address)
-    return {"message": "Account email verified successfully."}
+    token_resp = await issue_tokens(db, user, response=response)
+    return {
+        "message": "Account email verified successfully.",
+        "access_token": token_resp.access_token,
+        "refresh_token": token_resp.refresh_token,
+        "token_type": "bearer",
+        "user": token_resp.user,
+    }
 
 
 async def resend_registration_otp(
@@ -530,7 +682,7 @@ async def resend_registration_otp(
     ip_address: str = "unknown",
     background_tasks: Optional[BackgroundTasks] = None,
 ) -> dict:
-    """Resends registration verification OTP subject to cooldown and rate limits."""
+    """Resends registration verification OTP subject to 60-second cooldown and rate limits."""
     settings = get_settings()
     norm_email = email.strip().lower()
     limiter.check_rate_limit(f"reg_resend_ip:{ip_address}", max_requests=5, window_seconds=900)
@@ -542,7 +694,13 @@ async def resend_registration_otp(
         return {"message": "If an account matches this email, a fresh verification OTP has been sent."}
 
     reg_otp = generate_recovery_otp()
-    store_registration_otp(norm_email, reg_otp, expire_minutes=settings.OTP_EXPIRE_MINUTES)
+    store_verification_otp(
+        norm_email,
+        reg_otp,
+        purpose="signup",
+        expire_minutes=settings.OTP_EXPIRE_MINUTES,
+        max_attempts=settings.MAX_OTP_ATTEMPTS,
+    )
 
     if background_tasks:
         background_tasks.add_task(send_registration_otp_email, user.email, reg_otp, user.display_name)

@@ -69,8 +69,10 @@ class Settings(BaseSettings):
     SMTP_FROM_EMAIL: Optional[str] = None
 
     FRONTEND_URL: str = "http://localhost:8000"
-    OTP_EXPIRE_MINUTES: int = 15
+    OTP_EXPIRE_MINUTES: int = 5
     OTP_COOLDOWN_SECONDS: int = 60
+    MAX_OTP_ATTEMPTS: int = 5
+    REQUIRE_EMAIL_VERIFICATION: bool = False
 
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
@@ -81,7 +83,13 @@ class Settings(BaseSettings):
             if self.ALLOWED_ORIGINS.strip() == "*":
                 raise ValueError("CORS wildcard '*' is prohibited in production. Explicit origins are required.")
             self.COOKIE_SECURE = True
+            # Never bypass email verification in production
+            self.REQUIRE_EMAIL_VERIFICATION = True
         return self
+
+    @property
+    def is_production(self) -> bool:
+        return self.APP_ENV.lower() in ("production", "prod")
 
     @property
     def cors_origins_list(self) -> List[str]:

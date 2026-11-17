@@ -60,6 +60,19 @@
             <span class="form-help">Enter the 6-digit verification code from your authenticator app.</span>
           </div>
 
+          <div id="login-otp-group" class="form-group hidden">
+            <div style="background:rgba(2,132,199,0.12); border:1px solid rgba(2,132,199,0.3); border-radius:8px; padding:0.75rem; margin-bottom:0.75rem;">
+              <div style="font-size:0.85rem; color:#38bdf8; font-weight:600; margin-bottom:0.25rem;">Email Verification Required</div>
+              <div style="font-size:0.8rem; color:var(--text-secondary);">We sent a 6-digit code to your email. Enter it below to verify and complete sign in.</div>
+            </div>
+            <label class="form-label" for="login-email-otp">6-Digit Verification Code</label>
+            <input id="login-email-otp" class="form-control" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="123456" style="text-align:center; font-size:1.3rem; letter-spacing:0.25em; font-family:monospace;" />
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.4rem;">
+              <span class="form-help" style="margin:0;">Expires in 5 minutes.</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="login-resend-otp-btn" style="font-size:0.8rem; color:#38bdf8; padding:0.15rem 0.5rem;">Resend Code</button>
+            </div>
+          </div>
+
           <button type="submit" class="btn btn-primary btn-block btn-lg" id="login-submit-btn">Sign In →</button>
         </form>
 

@@ -1,14 +1,49 @@
 import asyncio
 import html
 import logging
+import os
 import smtplib
+import sys
+import time
 from email.message import EmailMessage
 from email.utils import formataddr
-from typing import Optional
+from typing import Dict, List, Optional
 
 from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+# Testing mock state & strict limits (Requirement 1 & 2: max 5-6 real test emails)
+_mock_sent_emails: List[Dict[str, str]] = []
+_real_test_emails_sent: int = 0
+MAX_REAL_TEST_EMAILS: int = 6
+
+
+def is_mock_smtp_enabled() -> bool:
+    """Checks whether SMTP delivery should be mocked (e.g. during pytest or automated runs)."""
+    # Explicit override: developer wants to verify real SMTP delivery (capped at 6 emails)
+    if os.environ.get("TEST_REAL_SMTP", "").lower() in ("true", "1"):
+        return False
+
+    # Automated testing indicators
+    if (
+        "pytest" in sys.modules
+        or os.environ.get("PYTEST_CURRENT_TEST") is not None
+        or os.environ.get("MOCK_SMTP", "").lower() in ("true", "1")
+        or get_settings().APP_ENV.lower() in ("test", "testing")
+    ):
+        return True
+    return False
+
+
+def get_mock_sent_emails() -> List[Dict[str, str]]:
+    """Returns captured mocked emails during tests."""
+    return list(_mock_sent_emails)
+
+
+def clear_mock_sent_emails() -> None:
+    """Clears captured mocked emails."""
+    _mock_sent_emails.clear()
 
 
 def build_email_template(
@@ -159,7 +194,33 @@ async def send_smtp_email(
     html_content: str,
     plain_text: str,
 ) -> bool:
-    """Dispatches transactional email via direct SMTP (e.g. Gmail, SES, SendGrid, custom SMTP)."""
+    """Dispatches transactional email via direct SMTP or mocked test transport."""
+    clean_to = to_email.strip()
+
+    # Requirement 1 & 2: Mock SMTP during testing / debugging / test runs
+    if is_mock_smtp_enabled():
+        _mock_sent_emails.append({
+            "to": clean_to,
+            "subject": subject,
+            "html": html_content,
+            "text": plain_text,
+            "timestamp": time.time(),
+        })
+        logger.info("[MOCK_SMTP] Captured OTP email for %s: '%s'", clean_to, subject)
+        return True
+
+    # Real email delivery (limited strictly to 5-6 test emails when verifying live SMTP)
+    global _real_test_emails_sent
+    if os.environ.get("TEST_REAL_SMTP", "").lower() in ("true", "1"):
+        if _real_test_emails_sent >= MAX_REAL_TEST_EMAILS:
+            logger.warning(
+                "[SMTP_RATE_CAP] Reached strict limit of %d real test emails. Skipping real transmission to %s.",
+                MAX_REAL_TEST_EMAILS,
+                clean_to,
+            )
+            return True
+        _real_test_emails_sent += 1
+
     settings = get_settings()
     host = settings.SMTP_HOST
     port = settings.SMTP_PORT
@@ -177,7 +238,6 @@ async def send_smtp_email(
         )
         return False
 
-    clean_to = to_email.strip()
     try:
         await asyncio.to_thread(
             _dispatch_smtp_sync,
@@ -198,6 +258,7 @@ async def send_smtp_email(
         return True
     except Exception as exc:
         logger.exception("Failed to send email via SMTP (%s:%s) to %s: %s", host, port, clean_to, exc)
+        return False
         return False
 
 

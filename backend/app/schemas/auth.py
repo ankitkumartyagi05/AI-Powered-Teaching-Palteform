@@ -20,6 +20,7 @@ class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
     totp_code: Optional[str] = Field(default=None, max_length=10)
+    otp: Optional[str] = Field(default=None, max_length=10)
 
 
 class RefreshRequest(BaseModel):
@@ -98,6 +99,7 @@ class UserResponse(BaseModel):
     display_name: str
     role: str
     is_active: bool
+    is_verified: bool = True
     totp_enabled: bool = False
     avatar_url: Optional[str] = None
     date_of_birth: Optional[date] = None

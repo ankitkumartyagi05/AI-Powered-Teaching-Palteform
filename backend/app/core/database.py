@@ -96,6 +96,7 @@ async def init_db_with_fallback() -> None:
             if not DATABASE_URL.startswith("sqlite"):
                 await connection.execute(text("ALTER TABLE public.users ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(64);"))
                 await connection.execute(text("ALTER TABLE public.users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE;"))
+                await connection.execute(text("ALTER TABLE public.users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT TRUE;"))
                 await connection.execute(text("ALTER TABLE public.refresh_tokens ADD COLUMN IF NOT EXISTS family_id VARCHAR(128);"))
                 await connection.execute(text("ALTER TABLE public.refresh_tokens ALTER COLUMN family_id TYPE VARCHAR(128);"))
                 await connection.execute(text("CREATE INDEX IF NOT EXISTS idx_videos_user_id ON public.videos(user_id);"))

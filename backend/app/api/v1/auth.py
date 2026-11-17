@@ -81,16 +81,19 @@ async def register(
 
 
 @router.post("/register/verify-otp")
+@router.post("/verify-otp")
 async def verify_registration(
     payload: VerifyRegistrationOtpRequest,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ):
     ip = extract_client_ip(request)
-    return await verify_registration_account(db, payload.email, payload.otp, ip_address=ip)
+    return await verify_registration_account(db, payload.email, payload.otp, ip_address=ip, response=response)
 
 
 @router.post("/register/resend-otp")
+@router.post("/resend-otp")
 async def resend_registration(
     payload: ResendOtpRequest,
     request: Request,
@@ -106,6 +109,7 @@ async def login(
     payload: LoginRequest,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
     ip = extract_client_ip(request)
@@ -114,8 +118,10 @@ async def login(
         payload.email,
         payload.password,
         totp_code=payload.totp_code,
+        otp=payload.otp,
         ip_address=ip,
         response=response,
+        background_tasks=background_tasks,
     )
 
 

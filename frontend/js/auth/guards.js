@@ -1,6 +1,7 @@
 import {
   getAccessToken,
   getRefreshToken,
+  getUserProfile,
   isAuthenticated,
   isAdmin,
   setUserProfile,

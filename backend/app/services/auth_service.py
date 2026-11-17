@@ -434,14 +434,8 @@ async def login_user(
             )
 
     # Administrator MFA Enforcement & User MFA Check
-    is_admin = user.role == "admin"
-    if is_admin or user.totp_enabled:
-        if not user.totp_secret:
-            if is_admin:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Administrator MFA is mandatory. Please complete initial MFA setup via /auth/mfa/setup.",
-                )
+    # If the user has TOTP enabled and configured, require a valid 6-digit code
+    if user.totp_enabled and user.totp_secret:
         if not totp_code or not verify_totp_code(user.totp_secret, totp_code):
             limiter.record_login_failure(f"user:{norm_email}")
             log_security_event("AUTH_MFA_FAIL", "login_mfa", "invalid_totp", user_id=user.id, email=norm_email)

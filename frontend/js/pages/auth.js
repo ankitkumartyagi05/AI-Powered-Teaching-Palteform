@@ -82,6 +82,8 @@ if (loginForm) {
     const otpInput = document.getElementById("login-email-otp");
 
     btn.disabled = true;
+    const initialText = btn.textContent;
+    btn.textContent = "Signing In...";
     alertEl?.classList.add("hidden");
     try {
       const email = document.getElementById("login-email").value.trim();
@@ -125,8 +127,10 @@ if (loginForm) {
       ) {
         totpGroup.classList.remove("hidden");
         totpInput?.focus();
+        btn.textContent = "Verify & Sign In →";
         showAlert("This account requires Two-Factor Authentication. Please enter your 6-digit Authenticator code above.", "warning");
       } else {
+        btn.textContent = initialText || "Sign In →";
         showAlert(errMsg);
       }
       btn.disabled = false;

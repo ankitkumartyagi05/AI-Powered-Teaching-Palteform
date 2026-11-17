@@ -124,7 +124,7 @@ export function mountAppShell({ activeNav = "", pageTitle = "PathZeo Learning" }
         <h2 class="topbar-title">${escapeHtml(pageTitle)}</h2>
       </div>
       <div class="topbar-right">
-        <span class="badge badge-muted topbar-session-badge" title="Automatic 5-minute inactivity security active">
+        <span class="badge badge-muted topbar-session-badge" title="Session active">
           <span class="status-pulse-dot"></span>
           <span class="topbar-session-text">Session Active</span>
         </span>

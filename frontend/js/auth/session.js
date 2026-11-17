@@ -7,8 +7,8 @@ const USER_PROFILE_KEY = "vidyora_user_profile";
 const LAST_ACTIVITY_KEY = "pz_last_activity";
 const SESSION_EXPIRED_KEY = "pz_session_expired";
 
-export const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
-export const WARNING_TIMEOUT_MS = 4.5 * 60 * 1000;  // 4.5 minutes (30s grace warning)
+export const INACTIVITY_TIMEOUT_MS = 60 * 60 * 1000; // 60 minutes
+export const WARNING_TIMEOUT_MS = 55 * 60 * 1000;  // 55 minutes (grace warning)
 
 export function getAccessToken() {
   return window.localStorage.getItem(ACCESS_TOKEN_KEY);

@@ -87,12 +87,8 @@ def generate_captcha(length: int = 5, expire_minutes: int = 5) -> Tuple[str, str
 
 
 def is_test_environment() -> bool:
-    """Returns True if running under automated test harness or mock smtp."""
-    return bool(
-        os.environ.get("PYTEST_CURRENT_TEST")
-        or os.environ.get("MOCK_SMTP") == "true"
-        or os.environ.get("APP_ENV") in ("test", "testing")
-    )
+    """Returns True only when running under active pytest execution."""
+    return bool(os.environ.get("PYTEST_CURRENT_TEST"))
 
 
 def verify_captcha(

@@ -55,7 +55,7 @@ def test_dpdp_consent_lifecycle(client: TestClient):
     reg = client.post(
         "/api/v1/auth/register",
         json={
-            "email": "dpdp_learner@resend.dev",
+            "email": "dpdp_learner@example.com",
             "password": "ValidPassword123!",
             "display_name": "DPDP Student",
             "date_of_birth": "2000-01-15",
@@ -94,7 +94,7 @@ def test_dpdp_consent_lifecycle(client: TestClient):
 
 def test_minor_parental_guardian_consent_recording(client: TestClient):
     """Verify verifiable parental/guardian consent is captured for learners under 18."""
-    minor_email = "minor_student@resend.dev"
+    minor_email = "minor_student@example.com"
     reg = client.post(
         "/api/v1/auth/register",
         json={
@@ -124,7 +124,7 @@ def test_minor_parental_guardian_consent_recording(client: TestClient):
 
 def test_dpdp_right_to_access_data_export(client: TestClient):
     """Verify Section 11 Right of Access data export archive."""
-    email = "export_target@resend.dev"
+    email = "export_target@example.com"
     reg = client.post(
         "/api/v1/auth/register",
         json={
@@ -152,7 +152,7 @@ def test_dpdp_statutory_grievance_filing_and_lookup(client: TestClient):
     """Verify Section 13 Grievance Redressal mechanism: ticket issuance and lookup."""
     grv_payload = {
         "complainant_name": "Rajesh Kumar",
-        "complainant_email": "rajesh.kumar@resend.dev",
+        "complainant_email": "rajesh.kumar@example.com",
         "category": "data_access",
         "subject": "Request for comprehensive summary of processed personal data",
         "description": "Please provide an audited summary of all personal data held and third-party processors utilized.",

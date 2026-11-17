@@ -57,7 +57,7 @@ class Settings(BaseSettings):
     SSL_KEYFILE: Optional[str] = None
     SSL_CERTFILE: Optional[str] = None
 
-    # Email Delivery Configuration (SMTP & Resend)
+    # Email Delivery Configuration (Direct SMTP)
     EMAIL_PROVIDER: str = "smtp"
     SMTP_HOST: str = "smtp.gmail.com"
     SMTP_PORT: int = 587
@@ -68,9 +68,6 @@ class Settings(BaseSettings):
     SMTP_FROM_NAME: str = "PathZeo Learning"
     SMTP_FROM_EMAIL: Optional[str] = None
 
-    # Resend Email Integration (exact variable name: Resend_Email)
-    Resend_Email: Optional[str] = None
-    RESEND_FROM: str = "PathZeo Learning <onboarding@resend.dev>"
     FRONTEND_URL: str = "http://localhost:8000"
     OTP_EXPIRE_MINUTES: int = 15
     OTP_COOLDOWN_SECONDS: int = 60

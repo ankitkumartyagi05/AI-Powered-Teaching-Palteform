@@ -254,7 +254,7 @@ async def register_user(
     reg_otp = generate_recovery_otp()
     store_registration_otp(email, reg_otp, expire_minutes=settings.OTP_EXPIRE_MINUTES)
 
-    # Dispatch real registration verification email via Resend
+    # Dispatch real registration verification email via SMTP
     if background_tasks:
         background_tasks.add_task(send_registration_otp_email, user.email, reg_otp, user.display_name)
     else:
@@ -435,7 +435,7 @@ async def create_password_reset(
         log_security_event("AUTH_RESET_REQUESTED", "forgot_password", "token_created", user_id=user.id, ip_address=ip_address)
         logger.info("[DEV_PASSWORD_RESET] Generated recovery OTP for %s: %s", user.email, raw_token)
 
-        # Dispatch real password reset email via Resend
+        # Dispatch real password reset email via SMTP
         if background_tasks:
             background_tasks.add_task(send_password_reset_otp_email, user.email, raw_token, user.display_name)
         else:
@@ -480,7 +480,7 @@ async def initiate_email_change(
     ip_address: str = "unknown",
     background_tasks: Optional[BackgroundTasks] = None,
 ) -> dict:
-    """Enforces re-authentication before email change, validates uniqueness, and sends OTP via Resend."""
+    """Enforces re-authentication before email change, validates uniqueness, and sends OTP via SMTP."""
     settings = get_settings()
     limiter.check_rate_limit(f"emailchange:{user.id}", max_requests=3, window_seconds=1800)
 

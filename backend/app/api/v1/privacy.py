@@ -28,7 +28,7 @@ from app.schemas.privacy import (
     GrievanceResponse,
     GrievanceSubmitRequest,
 )
-from app.services.email_service import send_resend_email
+from app.services.email_service import send_email
 
 router = APIRouter(prefix="/privacy", tags=["privacy"])
 
@@ -360,7 +360,7 @@ async def submit_grievance(
     await db.commit()
     await db.refresh(ticket)
 
-    # Attempt acknowledgement email via Resend
+    # Attempt acknowledgement email via SMTP
     ack_subject = f"[{ticket_num}] Grievance Acknowledgement — PathZeo Learning"
     ack_body = (
         f"Dear {ticket.complainant_name},\n\n"
@@ -389,7 +389,7 @@ async def submit_grievance(
         f"</div>"
     )
     background_tasks.add_task(
-        send_resend_email,
+        send_email,
         ticket.complainant_email,
         ack_subject,
         ack_html,

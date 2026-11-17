@@ -5,7 +5,7 @@
   # 🎓 PathZeo Learning
 
   <a href="https://git.io/typing-svg">
-    <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=22&pause=1200&color=38BDF8&center=true&vCenter=true&width=640&lines=Learn+smarter.+Understand+deeper.+Move+forward.;AI-Powered+Teaching+%26+Deep+Comprehension+Platform;1-Hour+Locked+Study+Blocks+%2B+AI+Quizzes;End-to-End+Enterprise+Security+%2B+Resend+Auth" alt="Typing SVG" />
+    <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=22&pause=1200&color=38BDF8&center=true&vCenter=true&width=640&lines=Learn+smarter.+Understand+deeper.+Move+forward.;AI-Powered+Teaching+%26+Deep+Comprehension+Platform;1-Hour+Locked+Study+Blocks+%2B+AI+Quizzes;End-to-End+Enterprise+Security+%2B+Direct+SMTP" alt="Typing SVG" />
   </a>
 
   <p align="center">
@@ -18,7 +18,7 @@
     <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" /></a>
     <a href="https://supabase.com/"><img src="https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white" alt="Supabase" /></a>
     <a href="https://ai.google.dev/"><img src="https://img.shields.io/badge/Google%20Gemini-3.8--Flash-8E75B2?style=for-the-badge&logo=google&logoColor=white" alt="Gemini" /></a>
-    <a href="https://resend.com/"><img src="https://img.shields.io/badge/Email-Resend-000000?style=for-the-badge&logo=resend&logoColor=white" alt="Resend" /></a>
+    <img src="https://img.shields.io/badge/Email-Direct%20SMTP-0284c7?style=for-the-badge&logo=gmail&logoColor=white" alt="Direct SMTP" />
   </p>
 
   <p align="center">
@@ -62,7 +62,7 @@
     <td width="50%" valign="top">
       <h3>🛡️ Enterprise-Grade Security</h3>
       <ul>
-        <li><strong>Password Recovery via Resend:</strong> Instant token/OTP delivery directly to Gmail with single-use SHA-256 tokens.</li>
+        <li><strong>Password Recovery via SMTP:</strong> Instant token/OTP delivery directly to Gmail with single-use SHA-256 tokens.</li>
         <li><strong>Two-Factor Authentication (MFA):</strong> TOTP Authenticator support with automatic prompt for 2FA-enabled accounts.</li>
         <li><strong>Under-18 Learner Protection:</strong> Native DOB calendar integration with automatic guardian consent enforcement.</li>
       </ul>
@@ -111,7 +111,7 @@
 | Domain | Status | Description |
 | :--- | :---: | :--- |
 | **Authentication** | 🟢 Complete | Multi-tenant auth with JWT, HttpOnly cookies, token rotation, and TOTP 2FA. |
-| **Password Recovery** | 🟢 Complete | Integrated with **Resend Email API** for automated OTP & recovery links. |
+| **Password Recovery** | 🟢 Complete | Integrated with **Direct SMTP Relay** for automated OTP & recovery links. |
 | **Guardian Gate** | 🟢 Complete | DOB calendar widget dynamically checks age; enforces guardian details for &lt;18. |
 | **Video Processing** | 🟢 Complete | Ingestion pipeline with YouTube transcripts, Whisper, and chunked study topics. |
 | **AI Study Assets** | 🟢 Complete | Structured study notes, key concept diagrams, and targeted exam questions. |
@@ -129,7 +129,7 @@ flowchart TD
     subgraph Security Layer
         API --> Guard[🛡️ Rate Limiter & Security Headers]
         Guard --> AuthServ[🔐 Auth & Session Service]
-        AuthServ --> Resend[📧 Resend Email Delivery]
+        AuthServ --> SMTP[📧 Direct SMTP Delivery]
     end
 
     subgraph Data & AI Infrastructure
@@ -158,7 +158,7 @@ cp .env.example .env       # macOS / Linux
 ```
 
 > [!TIP]
-> Make sure to add your `Resend_Email` API key and `GEMINI_API_KEY` in `.env` to test email recovery and AI study features.
+> Make sure to configure your `SMTP_USER` and `SMTP_PASSWORD` and `GEMINI_API_KEY` in `.env` to test email recovery and AI study features.
 
 ### 3️⃣ Set Up Python Environment
 ```bash
@@ -196,7 +196,7 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
   └──────────────┘                                     │ 2. Generate Opaque Token
                                                        ▼
   ┌──────────────┐    4. Send Email & OTP    ┌──────────────────┐
-  │ User's Gmail │ <──────────────────────── │   Resend API     │
+  │ User's Gmail │ <──────────────────────── │ Direct SMTP Relay│
   └──────┬───────┘                           └──────────────────┘
          │
          │ 5. Paste Token & New Password
@@ -242,7 +242,8 @@ Browse to **`https://localhost:8000`** — Cookies will be automatically secured
 | `APP_ENV` | `development` | Set to `production` for production mode |
 | `DATABASE_URL` | SQLite / PostgreSQL | Async database connection string |
 | `SECRET_KEY` | `dev-secret...` | Cryptographic secret for signing JWT tokens (min 32 chars in prod) |
-| `Resend_Email` | `re_...` | **Resend API Key** for automated password recovery emails |
+| `SMTP_USER` | `user@gmail.com` | SMTP username for automated password recovery and OTP emails |
+| `SMTP_PASSWORD` | `app-password` | SMTP app password for authentication |
 | `GEMINI_API_KEY` | `...` | Google Gemini API key for lecture comprehension & quiz generation |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Selected Gemini model |
 | `COOKIE_SECURE` | `false` | Set to `true` when running over HTTPS |
@@ -269,8 +270,12 @@ AI_PROVIDER=gemini
 GEMINI_API_KEY=your-gemini-key
 GEMINI_MODEL=gemini-3.8-flash
 
-# Email Service via Resend
-Resend_Email=re_your_api_key_here
+# Email Service via Direct SMTP
+EMAIL_PROVIDER=smtp
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=your-email@gmail.com
+SMTP_PASSWORD=your-app-password
 
 COOKIE_SECURE=false
 ENFORCE_HTTPS=false
@@ -318,7 +323,7 @@ PathZeo Learning is configured for zero-friction deployment on platforms like **
 * **Health Check Path:** `/health`
 
 > [!NOTE]
-> In production, provide all sensitive variables (`DATABASE_URL`, `SECRET_KEY`, `Resend_Email`, `GEMINI_API_KEY`) through the cloud provider's encrypted dashboard. Never check `.env` into Git!
+> In production, provide all sensitive variables (`DATABASE_URL`, `SECRET_KEY`, `SMTP_PASSWORD`, `GEMINI_API_KEY`) through the cloud provider's encrypted dashboard. Never check `.env` into Git!
 
 ---
 

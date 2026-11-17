@@ -40,7 +40,7 @@ def reset_rate_limits():
 
 def test_registration_otp_lifecycle(client: TestClient):
     """Test full registration OTP flow: dispatch, invalid OTP rejection, resend cooldown, and verification."""
-    email = "newstudent@resend.dev"
+    email = "newstudent@example.com"
     reg_res = client.post(
         "/api/v1/auth/register",
         json={
@@ -74,7 +74,7 @@ def test_registration_otp_lifecycle(client: TestClient):
 
 def test_password_reset_otp_lifecycle(client: TestClient):
     """Test password reset OTP dispatch, anti-enumeration, and resend cooldown."""
-    email = "pwuser@resend.dev"
+    email = "pwuser@example.com"
     client.post(
         "/api/v1/auth/register",
         json={
@@ -98,7 +98,7 @@ def test_password_reset_otp_lifecycle(client: TestClient):
 
 def test_email_change_otp_lifecycle(client: TestClient):
     """Test email change with re-authentication and resend cooldown."""
-    email = "changeuser@resend.dev"
+    email = "changeuser@example.com"
     reg = client.post(
         "/api/v1/auth/register",
         json={
@@ -114,7 +114,7 @@ def test_email_change_otp_lifecycle(client: TestClient):
     bad_pw = client.post(
         "/api/v1/auth/email/request-change",
         headers={"Authorization": f"Bearer {token}"},
-        json={"current_password": "WrongPassword!", "new_email": "newuser@resend.dev"},
+        json={"current_password": "WrongPassword!", "new_email": "newuser@example.com"},
     )
     assert bad_pw.status_code == 400
 
@@ -122,7 +122,7 @@ def test_email_change_otp_lifecycle(client: TestClient):
     good_req = client.post(
         "/api/v1/auth/email/request-change",
         headers={"Authorization": f"Bearer {token}"},
-        json={"current_password": "ChangePass1234!", "new_email": "newuser@resend.dev"},
+        json={"current_password": "ChangePass1234!", "new_email": "newuser@example.com"},
     )
     assert good_req.status_code == 200
 
@@ -130,7 +130,7 @@ def test_email_change_otp_lifecycle(client: TestClient):
     cooldown_req = client.post(
         "/api/v1/auth/email/request-change",
         headers={"Authorization": f"Bearer {token}"},
-        json={"current_password": "ChangePass1234!", "new_email": "another@resend.dev"},
+        json={"current_password": "ChangePass1234!", "new_email": "another@example.com"},
     )
     assert cooldown_req.status_code == 429
     assert "Retry-After" in cooldown_req.headers

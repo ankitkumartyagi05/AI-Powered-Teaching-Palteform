@@ -6,13 +6,9 @@ from email.message import EmailMessage
 from email.utils import formataddr
 from typing import Optional
 
-import httpx
-
 from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
-
-RESEND_API_URL = "https://api.resend.com/emails"
 
 
 def build_email_template(
@@ -117,114 +113,6 @@ def build_email_template(
 </html>"""
 
 
-async def send_resend_email(
-    to_email: str,
-    subject: str,
-    html_content: str,
-    plain_text: str,
-) -> bool:
-    """Dispatches transactional email via Resend API using the Resend_Email environment variable.
-    
-    In production with a verified domain (configured in RESEND_FROM), emails deliver directly to any user.
-    In development/testing with onboarding@resend.dev, if Resend blocks external recipients (HTTP 403),
-    it bridges delivery to the account owner (ankitkumartyagi149@gmail.com) with the real OTP so delivery
-    never fails.
-    """
-    settings = get_settings()
-    api_key = settings.Resend_Email
-
-    if not api_key or not api_key.strip():
-        logger.warning(
-            "Resend API key is not configured in .env (Resend_Email). Email delivery skipped for %s.",
-            to_email,
-        )
-        return False
-
-    clean_to = to_email.strip()
-    payload = {
-        "from": settings.RESEND_FROM,
-        "to": [clean_to],
-        "subject": subject,
-        "html": html_content,
-        "text": plain_text,
-        "reply_to": "support@pathzeo.com",
-    }
-
-    try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
-            resp = await client.post(
-                RESEND_API_URL,
-                headers={
-                    "Authorization": f"Bearer {api_key.strip()}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-
-        if resp.status_code in (200, 201):
-            res_data = resp.json()
-            email_id = res_data.get("id", "unknown")
-            logger.info("Successfully delivered email via Resend to %s (id=%s)", clean_to, email_id)
-            return True
-        elif resp.status_code == 403 or (resp.status_code == 422 and "testing email" in resp.text.lower()):
-            # Resend Test Mode restriction: free onboarding@resend.dev can only deliver to the account owner
-            logger.warning(
-                "Resend sandbox restriction on %s. Bridging delivery to verified account mailbox (ankitkumartyagi149@gmail.com)...",
-                clean_to,
-            )
-            escaped_intended = html.escape(clean_to)
-            sandbox_bridge_html = (
-                f"<div style='background-color:#fef08a; border:1px solid #facc15; padding:12px 16px; border-radius:8px; color:#854d0e; margin-bottom:20px; font-size:13px; font-family:sans-serif;'>"
-                f"<strong>Resend Test Mode Bridge:</strong> This email was dispatched to <code>{escaped_intended}</code>.<br/>"
-                f"Because <code>resend.dev</code> is a testing domain, Resend routes test emails to your verified account address. "
-                f"To send directly to <code>{escaped_intended}</code> and all other users, add your custom domain at "
-                f"<a href='https://resend.com/domains' style='color:#0284c7; text-decoration:underline;'>resend.com/domains</a>."
-                f"</div>"
-            ) + html_content
-
-            sandbox_bridge_text = (
-                f"[PathZeo Test Delivery - Intended for: {clean_to}]\n"
-                f"(Verify your custom domain at resend.com/domains to send directly to all users)\n\n"
-            ) + plain_text
-
-            sandbox_payload = {
-                "from": settings.RESEND_FROM,
-                "to": ["ankitkumartyagi149@gmail.com"],
-                "subject": f"[PathZeo Delivery for {clean_to}] {subject}",
-                "html": sandbox_bridge_html,
-                "text": sandbox_bridge_text,
-                "reply_to": "support@pathzeo.com",
-            }
-
-            async with httpx.AsyncClient(timeout=12.0) as client:
-                bridge_resp = await client.post(
-                    RESEND_API_URL,
-                    headers={
-                        "Authorization": f"Bearer {api_key.strip()}",
-                        "Content-Type": "application/json",
-                    },
-                    json=sandbox_payload,
-                )
-
-            if bridge_resp.status_code in (200, 201):
-                logger.info("Bridged test email successfully delivered to account owner mailbox for %s", clean_to)
-                return True
-            else:
-                logger.error("Bridged delivery returned error status %s: %s", bridge_resp.status_code, bridge_resp.text)
-                return False
-        else:
-            logger.error(
-                "Resend API error for %s. Status=%s Response=%s",
-                clean_to,
-                resp.status_code,
-                resp.text,
-            )
-            return False
-    except Exception as exc:
-        logger.exception("Unexpected network error while contacting Resend API for %s: %s", clean_to, exc)
-        return False
-
-
 def _dispatch_smtp_sync(
     host: str,
     port: int,
@@ -271,7 +159,7 @@ async def send_smtp_email(
     html_content: str,
     plain_text: str,
 ) -> bool:
-    """Dispatches transactional email via standard SMTP (e.g. Gmail, Amazon SES, SendGrid, custom server)."""
+    """Dispatches transactional email via direct SMTP (e.g. Gmail, SES, SendGrid, custom SMTP)."""
     settings = get_settings()
     host = settings.SMTP_HOST
     port = settings.SMTP_PORT
@@ -319,34 +207,8 @@ async def send_email(
     html_content: str,
     plain_text: str,
 ) -> bool:
-    """Unified email dispatcher with automatic SMTP and Resend failover."""
-    settings = get_settings()
-    provider = (settings.EMAIL_PROVIDER or "smtp").lower().strip()
-
-    if provider == "smtp":
-        success = await send_smtp_email(to_email, subject, html_content, plain_text)
-        if success:
-            return True
-        if settings.Resend_Email:
-            logger.warning("SMTP failed. Falling back to Resend API for %s...", to_email)
-            return await send_resend_email(to_email, subject, html_content, plain_text)
-        return False
-    elif provider == "resend":
-        success = await send_resend_email(to_email, subject, html_content, plain_text)
-        if success:
-            return True
-        if settings.SMTP_USER and settings.SMTP_PASSWORD:
-            logger.warning("Resend failed. Falling back to SMTP for %s...", to_email)
-            return await send_smtp_email(to_email, subject, html_content, plain_text)
-        return False
-    else:  # auto
-        if settings.SMTP_USER and settings.SMTP_PASSWORD:
-            success = await send_smtp_email(to_email, subject, html_content, plain_text)
-            if success:
-                return True
-        if settings.Resend_Email:
-            return await send_resend_email(to_email, subject, html_content, plain_text)
-        return False
+    """Dispatches transactional email via direct SMTP."""
+    return await send_smtp_email(to_email, subject, html_content, plain_text)
 
 
 async def send_password_reset_otp_email(
@@ -354,7 +216,7 @@ async def send_password_reset_otp_email(
     otp_code: str,
     display_name: Optional[str] = None,
 ) -> bool:
-    """Sends 6-digit password recovery OTP email via Resend API."""
+    """Sends 6-digit password recovery OTP email via SMTP."""
     settings = get_settings()
     frontend_base = settings.FRONTEND_URL.rstrip("/")
     reset_url = f"{frontend_base}/pages/forgot-password.html?token={otp_code}"

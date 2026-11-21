@@ -63,6 +63,13 @@ class Settings(BaseSettings):
     BREVO_SENDER_EMAIL: str = ""
     BREVO_SENDER_NAME: str = "AI Teaching Platform"
     BREVO_API_URL: str = "https://api.brevo.com/v3/smtp/email"
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""
+    SMTP_USE_TLS: bool = True
+    OPENAI_API_KEY: str = ""
     OTP_HASH_SECRET: str = ""
 
     FRONTEND_URL: str = "http://localhost:8000"
@@ -73,6 +80,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
+        if not self.BREVO_SENDER_EMAIL.strip():
+            self.BREVO_SENDER_EMAIL = self.SMTP_FROM_EMAIL.strip() or self.SMTP_USER.strip()
         if self.OTP_EXPIRE_MINUTES != 5:
             raise ValueError("OTP_EXPIRE_MINUTES must be 5.")
         if self.OTP_COOLDOWN_SECONDS != 60:
@@ -95,10 +104,18 @@ class Settings(BaseSettings):
                 raise ValueError("Production SECRET_KEY must be a cryptographically random string of at least 32 characters.")
             if self.ALLOWED_ORIGINS.strip() == "*":
                 raise ValueError("CORS wildcard '*' is prohibited in production. Explicit origins are required.")
-            if not self.BREVO_API_KEY.strip():
-                raise ValueError("BREVO_API_KEY must be configured in production.")
-            if not self.BREVO_SENDER_EMAIL.strip():
-                raise ValueError("BREVO_SENDER_EMAIL must be configured in production.")
+            has_brevo = bool(self.BREVO_API_KEY.strip() and self.BREVO_SENDER_EMAIL.strip())
+            has_smtp = bool(
+                self.SMTP_HOST.strip()
+                and self.SMTP_USER.strip()
+                and self.SMTP_PASSWORD.strip()
+                and self.BREVO_SENDER_EMAIL.strip()
+            )
+            if not (has_brevo or has_smtp):
+                raise ValueError(
+                    "Configure Brevo (BREVO_API_KEY and BREVO_SENDER_EMAIL) or SMTP "
+                    "(SMTP_HOST, SMTP_USER, SMTP_PASSWORD, and SMTP_FROM_EMAIL or SMTP_USER) in production."
+                )
             if len(self.OTP_HASH_SECRET) < 32:
                 raise ValueError("OTP_HASH_SECRET must be at least 32 characters in production.")
             if self.OTP_HASH_SECRET == self.SECRET_KEY:

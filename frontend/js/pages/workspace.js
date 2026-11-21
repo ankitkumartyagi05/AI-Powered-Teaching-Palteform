@@ -3,6 +3,7 @@ import { mountAppShell, setFocusLockNav } from "../components/sidebar.js";
 import { LecturePlayer } from "../components/player.js";
 import {
   getVideo,
+  processVideo,
   getTopics,
   getTranscript,
   getSegments,
@@ -381,6 +382,10 @@ async function init() {
 
     currentVideo = videoRes;
     document.getElementById("ws-video-title").textContent = currentVideo.title || "Lecture";
+
+    if (currentVideo.processing_status === "queued" || currentVideo.processing_status === "processing" || currentVideo.processing_status === "uploading") {
+      processVideo(videoId).catch(() => {});
+    }
 
     topics = Array.isArray(topicsRes) ? topicsRes : topicsRes?.items || [];
     renderTopics();

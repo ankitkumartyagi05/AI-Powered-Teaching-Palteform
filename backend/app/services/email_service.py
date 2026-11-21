@@ -1,8 +1,11 @@
 import html
 import logging
 import os
+import smtplib
+import ssl
 import sys
 import time
+from email.message import EmailMessage
 from typing import Dict, List, Optional
 
 import httpx
@@ -123,7 +126,7 @@ async def send_email(
     html_content: str,
     plain_text: str,
 ) -> None:
-    """Send an email through the Brevo Transactional Email REST API."""
+    """Send through Brevo, or fall back to configured SMTP."""
     clean_to = to_email.strip().lower()
     if is_mock_email_enabled():
         _capture_mock_email(clean_to, subject, html_content, plain_text)
@@ -133,40 +136,68 @@ async def send_email(
     settings = get_settings()
     api_url = settings.BREVO_API_URL.strip()
     api_key = settings.BREVO_API_KEY.strip()
-    sender_email = settings.BREVO_SENDER_EMAIL.strip()
-    if not api_key or not sender_email:
-        raise EmailDeliveryError("Brevo API key and sender email must be configured.")
-    if not api_url.startswith("https://"):
-        raise EmailDeliveryError("Brevo API URL must use HTTPS.")
+    sender_email = (settings.BREVO_SENDER_EMAIL or getattr(settings, "SMTP_FROM_EMAIL", "") or getattr(settings, "SMTP_USER", "")).strip()
+    if api_key:
+        if not sender_email:
+            raise EmailDeliveryError("Brevo sender email must be configured.")
+        if not api_url.startswith("https://"):
+            raise EmailDeliveryError("Brevo API URL must use HTTPS.")
 
-    payload = {
-        "sender": {
-            "name": settings.BREVO_SENDER_NAME,
-            "email": sender_email,
-        },
-        "to": [{"email": clean_to}],
-        "subject": subject,
-        "htmlContent": html_content,
-        "textContent": plain_text,
-    }
+        payload = {
+            "sender": {"name": settings.BREVO_SENDER_NAME, "email": sender_email},
+            "to": [{"email": clean_to}],
+            "subject": subject,
+            "htmlContent": html_content,
+            "textContent": plain_text,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.post(
+                    api_url,
+                    headers={
+                        "api-key": api_key,
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    },
+                    json=payload,
+                )
+                response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            logger.error("Brevo rejected a transactional email (HTTP %s).", exc.response.status_code)
+            raise EmailDeliveryError("Brevo rejected the transactional email.") from exc
+        except httpx.RequestError as exc:
+            logger.error("Could not reach the Brevo Transactional Email API.")
+            raise EmailDeliveryError("Could not reach the Brevo Transactional Email API.") from exc
+        return
+
+    smtp_host = getattr(settings, "SMTP_HOST", "").strip()
+    smtp_user = getattr(settings, "SMTP_USER", "").strip()
+    smtp_password = getattr(settings, "SMTP_PASSWORD", "")
+    if not (smtp_host and smtp_user and smtp_password and sender_email):
+        raise EmailDeliveryError("Brevo or SMTP email credentials must be configured.")
+
+    message = EmailMessage()
+    message["From"] = f"{settings.BREVO_SENDER_NAME} <{sender_email}>"
+    message["To"] = clean_to
+    message["Subject"] = subject
+    message.set_content(plain_text)
+    message.add_alternative(html_content, subtype="html")
+
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.post(
-                api_url,
-                headers={
-                    "api-key": api_key,
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                },
-                json=payload,
-            )
-            response.raise_for_status()
-    except httpx.HTTPStatusError as exc:
-        logger.error("Brevo rejected a transactional email (HTTP %s).", exc.response.status_code)
-        raise EmailDeliveryError("Brevo rejected the transactional email.") from exc
-    except httpx.RequestError as exc:
-        logger.error("Could not reach the Brevo Transactional Email API.")
-        raise EmailDeliveryError("Could not reach the Brevo Transactional Email API.") from exc
+        port = int(getattr(settings, "SMTP_PORT", 587))
+        context = ssl.create_default_context()
+        if getattr(settings, "SMTP_USE_TLS", True):
+            with smtplib.SMTP(smtp_host, port, timeout=15) as smtp:
+                smtp.starttls(context=context)
+                smtp.login(smtp_user, smtp_password)
+                smtp.send_message(message)
+        else:
+            with smtplib.SMTP(smtp_host, port, timeout=15) as smtp:
+                smtp.login(smtp_user, smtp_password)
+                smtp.send_message(message)
+    except (smtplib.SMTPException, OSError) as exc:
+        logger.error("Could not deliver transactional email through SMTP.")
+        raise EmailDeliveryError("Could not deliver transactional email.") from exc
 
 
 async def send_password_reset_otp_email(
@@ -198,6 +229,7 @@ async def send_registration_otp_email(
     to_email: str,
     otp_code: str,
     display_name: Optional[str] = None,
+    action_button_url: Optional[str] = None,
 ) -> None:
     settings = get_settings()
     html_content = build_email_template(
@@ -207,15 +239,16 @@ async def send_registration_otp_email(
         lead_paragraph="Use this code to verify your email address and activate your account.",
         otp_code=otp_code,
         otp_label="Your 6-Digit Registration Code",
-        action_button_url=f"{settings.FRONTEND_URL.rstrip('/')}/pages/login.html",
-        action_button_label="Go to Sign In",
+        action_button_url=action_button_url or f"{settings.FRONTEND_URL.rstrip('/')}/pages/login.html",
+        action_button_label="Verify Account",
         footer_note=f"This verification code expires in {settings.OTP_EXPIRE_MINUTES} minutes.",
     )
     plain_text = (
         f"AI Teaching Platform - Email Verification\n\n"
         f"Hello {display_name or 'Learner'},\n\n"
         f"Your 6-digit registration code is: {otp_code}\n\n"
-        f"This code expires in {settings.OTP_EXPIRE_MINUTES} minutes."
+        f"Verify with this link: {action_button_url or f'{settings.FRONTEND_URL.rstrip('/')}/pages/login.html'}\n\n"
+        f"This code and link expire in {settings.OTP_EXPIRE_MINUTES} minutes."
     )
     await send_email(to_email, "Verify your AI Teaching Platform account", html_content, plain_text)
 

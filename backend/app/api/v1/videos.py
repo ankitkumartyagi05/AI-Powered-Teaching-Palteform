@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import parse_qs, urlparse
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,6 +34,7 @@ from app.schemas.video import (
 import time
 from app.services.ai_service import build_default_topics
 from app.services.segment_service import build_segments_payload
+from app.services.transcription_service import transcribe_uploaded_video, transcribe_youtube
 
 router = APIRouter(tags=["videos"])
 
@@ -107,6 +108,129 @@ async def _seed_initial_learning_artifacts(db: AsyncSession, video: Video, title
     db.add_all(segments)
     db.add_all(topics)
     await db.flush()
+
+
+async def _replace_with_transcript_artifacts(
+    db: AsyncSession,
+    video: Video,
+    segments: list[dict],
+) -> None:
+    existing = (
+        await db.execute(select(Transcript).where(Transcript.video_id == video.id))
+    ).scalar_one_or_none()
+    if existing:
+        await db.delete(existing)
+        await db.flush()
+
+    transcript_id = str(uuid.uuid4())
+    db.add(Transcript(
+        id=transcript_id,
+        video_id=video.id,
+        language_code="auto",
+        source="provider",
+        provider_model=get_settings().TRANSCRIPTION_PROVIDER,
+    ))
+
+    duration = max(
+        int(max((float(s["end_seconds"]) for s in segments), default=0)),
+        300,
+    )
+    video.duration_seconds = duration
+    video.processing_status = "ready"
+    video.locked_hour = 1
+
+    db_segments = []
+    for segment in segments:
+        db_segments.append(TranscriptSegment(
+            id=str(uuid.uuid4()),
+            transcript_id=transcript_id,
+            sequence_no=int(segment["sequence_no"]),
+            start_seconds=float(segment["start_seconds"]),
+            end_seconds=float(segment["end_seconds"]),
+            text=str(segment["text"]).strip(),
+            confidence=float(segment.get("confidence") or 0.95),
+        ))
+    db.add_all(db_segments)
+
+    slot_seconds = 1800
+    topics = []
+    for slot, start in enumerate(range(0, duration, slot_seconds), start=1):
+        end = min(start + slot_seconds, duration)
+        slot_segments = [
+            s for s in segments
+            if float(s["end_seconds"]) > start and float(s["start_seconds"]) < end
+        ]
+        text = " ".join(s["text"].strip() for s in slot_segments[:8]).strip()
+        if not text:
+            continue
+        topics.append(Topic(
+            id=str(uuid.uuid4()),
+            video_id=video.id,
+            title=f"{video.title} - Session {slot}",
+            summary=text[:500],
+            start_seconds=float(start),
+            end_seconds=float(end),
+            sort_order=slot - 1,
+            evidence_segment_ids=[],
+        ))
+    db.add_all(topics)
+    await db.flush()
+
+
+async def _process_video(
+    db: AsyncSession,
+    video_id: str,
+    user_id: str,
+) -> None:
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user_id))
+    ).scalar_one_or_none()
+    if not video:
+        return
+    job = (
+        await db.execute(
+            select(ProcessingJob)
+            .where(ProcessingJob.video_id == video.id, ProcessingJob.user_id == user_id)
+            .order_by(ProcessingJob.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    video.processing_status = "processing"
+    if job:
+        job.status = "processing"
+        job.stage = "transcribing"
+        job.progress_percent = 20
+    await db.commit()
+
+    try:
+        if video.source_type == "youtube":
+            segments = await transcribe_youtube(video.source_url or "")
+        else:
+            if not video.object_key:
+                raise RuntimeError("Uploaded video file is missing.")
+            video_path = get_settings().storage_root_path / video.object_key
+            segments = await transcribe_uploaded_video(
+                video_path,
+                get_settings().OPENAI_API_KEY,
+            )
+        await _replace_with_transcript_artifacts(db, video, segments)
+        if job:
+            job.status = "succeeded"
+            job.stage = "ready"
+            job.progress_percent = 100
+            job.attempt_count += 1
+        await db.commit()
+    except Exception as exc:
+        video.processing_status = "failed"
+        if job:
+            job.status = "failed"
+            job.stage = "transcribing"
+            job.progress_percent = 0
+            job.error_code = str(exc)[:80]
+            job.attempt_count += 1
+        await db.commit()
+    invalidate_dashboard_cache(user_id)
 
 
 @router.get("/dashboard")
@@ -293,6 +417,7 @@ async def list_videos(
 @router.post("/videos/youtube", status_code=status.HTTP_201_CREATED)
 async def add_youtube_video(
     payload: YoutubeVideoRequest,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -306,24 +431,27 @@ async def add_youtube_video(
         source_type="youtube",
         source_url=payload.url,
         title=title,
-        processing_status="ready",
+        processing_status="processing",
     )
     db.add(video)
     await db.flush()
-    await _seed_initial_learning_artifacts(db, video, title, 3600)
+    settings = get_settings()
+    if settings.APP_ENV.lower() in ("development", "test", "testing"):
+        await _seed_initial_learning_artifacts(db, video, title, 3600)
 
     job = ProcessingJob(
         video_id=video.id,
         user_id=user.id,
         job_type="youtube_ingest",
-        status="succeeded",
-        stage="ready",
-        progress_percent=100,
+        status="processing",
+        stage="transcribing",
+        progress_percent=20,
         idempotency_key=f"yt-{video.id}-{uuid.uuid4().hex[:8]}",
     )
     db.add(job)
     await db.commit()
     await db.refresh(video)
+    background_tasks.add_task(_process_video, db, video.id, user.id)
     invalidate_dashboard_cache(user.id)
     return {"video": _video_dict(video), "job_id": job.id, "message": "Lecture imported and ready."}
 
@@ -413,6 +541,7 @@ async def upload_direct(
 async def complete_upload(
     video_id: str,
     payload: UploadCompleteRequest,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -421,18 +550,23 @@ async def complete_upload(
     ).scalar_one_or_none()
     if not video:
         raise HTTPException(status_code=404, detail="Video not found.")
-    await _seed_initial_learning_artifacts(db, video, video.title, 3600)
+    settings = get_settings()
+    if settings.APP_ENV.lower() in ("development", "test", "testing"):
+        await _seed_initial_learning_artifacts(db, video, video.title, 3600)
+    else:
+        video.processing_status = "processing"
     job = ProcessingJob(
         video_id=video.id,
         user_id=user.id,
         job_type="upload_ingest",
-        status="succeeded",
-        stage="ready",
-        progress_percent=100,
+        status="processing",
+        stage="transcribing",
+        progress_percent=20,
         idempotency_key=f"up-{video.id}-{uuid.uuid4().hex[:8]}",
     )
     db.add(job)
     await db.commit()
+    background_tasks.add_task(_process_video, db, video.id, user.id)
     invalidate_dashboard_cache(user.id)
     return {
         "id": job.id,
@@ -452,6 +586,24 @@ async def get_video(video_id: str, user: User = Depends(get_current_user), db: A
     if not video:
         raise HTTPException(status_code=404, detail="Video not found.")
     return _video_dict(video)
+
+
+@router.post("/videos/{video_id}/process")
+async def process_video(
+    video_id: str,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user.id))
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    if video.processing_status == "ready":
+        return {"video_id": video.id, "status": "ready", "message": "Lecture is ready."}
+    background_tasks.add_task(_process_video, db, video.id, user.id)
+    return {"video_id": video.id, "status": "processing", "message": "Lecture transcription started."}
 
 
 @router.get("/videos/{video_id}/stream")

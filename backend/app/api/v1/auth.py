@@ -1,4 +1,5 @@
 import mimetypes
+from urllib.parse import quote
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -14,7 +15,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -67,6 +68,7 @@ from app.services.auth_service import (
     validate_dob_and_guardian,
     verify_registration_account,
     verify_password_reset_otp,
+    parse_registration_verification_token,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -117,6 +119,41 @@ async def resend_registration(
 ):
     ip = extract_client_ip(request)
     return await resend_registration_otp(db, payload.email, ip_address=ip)
+
+
+@router.get("/register/verify-link", include_in_schema=False)
+async def verify_registration_link(
+    email: str,
+    token: str,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+):
+    settings = get_settings()
+    frontend_login = f"{settings.FRONTEND_URL.rstrip('/')}/pages/login.html"
+    link_email, otp, error = parse_registration_verification_token(token)
+    if error or not link_email or not otp or link_email.lower() != email.strip().lower():
+        return RedirectResponse(
+            f"{frontend_login}?verified=error&reason={quote(error or 'Invalid verification link.')}",
+            status_code=302,
+        )
+    try:
+        await verify_registration_account(
+            db,
+            link_email,
+            otp,
+            ip_address=extract_client_ip(request),
+            response=response,
+        )
+        invalidate_user_cache(
+            (await db.execute(select(User).where(User.email == link_email.lower()))).scalar_one().id
+        )
+    except HTTPException as exc:
+        return RedirectResponse(
+            f"{frontend_login}?verified=error&reason={quote(str(exc.detail))}",
+            status_code=302,
+        )
+    return RedirectResponse(f"{frontend_login}?verified=1", status_code=302)
 
 
 @router.post("/login", response_model=TokenResponse)

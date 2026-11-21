@@ -1,7 +1,9 @@
 import base64
+import binascii
 import hashlib
 import hmac
 import secrets
+from urllib.parse import quote
 from datetime import date, datetime, timedelta, timezone
 
 from typing import Optional
@@ -175,6 +177,41 @@ def hash_email_otp(email: str, otp: str, purpose: str) -> str:
     return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
+def create_registration_verification_token(email: str, otp: str) -> str:
+    settings = get_settings()
+    expires = int((datetime.now(timezone.utc) + timedelta(minutes=settings.OTP_EXPIRE_MINUTES)).timestamp())
+    payload = f"{email.strip().lower()}|registration|{otp.strip()}|{expires}".encode("utf-8")
+    encoded = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+    signature = hmac.new(
+        settings.OTP_HASH_SECRET.encode("utf-8"),
+        payload,
+        hashlib.sha256,
+    ).digest()
+    return f"{encoded}.{base64.urlsafe_b64encode(signature).decode('ascii').rstrip('=')}"
+
+
+def parse_registration_verification_token(token: str) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    try:
+        encoded, signature_encoded = token.strip().split(".", 1)
+        payload = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+        signature = base64.urlsafe_b64decode(signature_encoded + "=" * (-len(signature_encoded) % 4))
+        expected = hmac.new(
+            get_settings().OTP_HASH_SECRET.encode("utf-8"),
+            payload,
+            hashlib.sha256,
+        ).digest()
+        if not hmac.compare_digest(signature, expected):
+            return None, None, "Invalid verification link."
+        email, purpose, otp, expires_text = payload.decode("utf-8").split("|", 3)
+        if purpose != "registration":
+            return None, None, "Invalid verification link."
+        if int(expires_text) < int(datetime.now(timezone.utc).timestamp()):
+            return email, None, "This verification link has expired."
+        return email, otp, None
+    except (ValueError, UnicodeDecodeError, binascii.Error):
+        return None, None, "Invalid verification link."
+
+
 def _limit_otp_send(ip_address: str, email: str, purpose: str) -> None:
     norm_email = email.strip().lower()
     limiter.check_rate_limit(
@@ -227,7 +264,16 @@ async def _issue_email_otp(
         raise ValueError(f"Unsupported OTP purpose: {purpose}")
     otp_hash = hash_email_otp(norm_email, otp, purpose)
     try:
-        await sender(norm_email, otp, display_name)
+        if purpose == "registration":
+            verification_token = create_registration_verification_token(norm_email, otp)
+            settings = get_settings()
+            verification_url = (
+                f"{settings.FRONTEND_URL.rstrip('/')}/api/v1/auth/register/verify-link"
+                f"?email={quote(norm_email)}&token={quote(verification_token, safe='')}"
+            )
+            await sender(norm_email, otp, display_name, verification_url)
+        else:
+            await sender(norm_email, otp, display_name)
     except EmailDeliveryError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

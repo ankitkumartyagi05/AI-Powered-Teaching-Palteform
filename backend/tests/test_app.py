@@ -143,6 +143,7 @@ def test_auth_dob_minor_validation_and_reset(client: TestClient):
     )
     assert reg.status_code == 201
     token = reg.json()["access_token"]
+    assert reg.json()["user"]["is_verified"] is True
     headers = {"Authorization": f"Bearer {token}"}
 
     me = client.get("/api/v1/auth/me", headers=headers)

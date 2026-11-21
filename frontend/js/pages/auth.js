@@ -8,7 +8,6 @@ import {
   getCaptcha,
   login,
   register,
-  verifyRegistration,
   resendRegistrationOtp,
   forgotPassword,
   resetPassword,
@@ -169,9 +168,6 @@ if (loginForm) {
 
 // Register page
 const registerForm = document.getElementById("register-form");
-const registerOtpSection = document.getElementById("register-otp-section");
-const registerOtpForm = document.getElementById("register-otp-form");
-let pendingRegistrationEmail = "";
 let registerCaptchaId = "";
 
 async function loadRegisterCaptcha() {
@@ -261,80 +257,21 @@ if (registerForm) {
       }
 
       const res = await register(payload);
-      pendingRegistrationEmail = email;
 
-      // If account is already verified (e.g. dev environment), redirect immediately
       if (res?.user?.is_verified) {
         showToast("Welcome to PathZeo Learning!");
         window.location.href = resolveFrontendUrl("pages/dashboard.html");
         return;
       }
 
-      // Step 3-5: Display OTP verification screen
-      registerForm.classList.add("hidden");
-      if (registerOtpSection) {
-        registerOtpSection.classList.remove("hidden");
-        const emailLabel = document.getElementById("reg-otp-email-label");
-        if (emailLabel) emailLabel.textContent = email;
-        const otpInput = document.getElementById("reg-otp-input");
-        otpInput?.focus();
-        const resendBtn = document.getElementById("reg-otp-resend-btn");
-        startCooldownTimer(resendBtn, "Resend Code", 60);
-      }
-      showAlert("A 6-digit verification code has been dispatched to your email. Enter it below to activate your account.", "info");
+      showToast("Account created successfully! Welcome to PathZeo Learning.");
+      window.location.href = resolveFrontendUrl("pages/dashboard.html");
     } catch (err) {
       loadRegisterCaptcha();
       showAlert(err.message || "Could not create account.");
       btn.disabled = false;
     }
   });
-
-  // OTP Verification Form Submission
-  if (registerOtpForm) {
-    registerOtpForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById("reg-otp-submit-btn");
-      const otpInput = document.getElementById("reg-otp-input");
-      const otp = otpInput?.value.trim();
-
-      if (!otp || otp.length < 6) {
-        showAlert("Please enter the full 6-digit verification code.");
-        return;
-      }
-
-      btn.disabled = true;
-      alertEl?.classList.add("hidden");
-      try {
-        await verifyRegistration({ email: pendingRegistrationEmail, otp });
-        showToast("Account activated successfully! Welcome to PathZeo Learning.");
-        window.location.href = resolveFrontendUrl("pages/dashboard.html");
-      } catch (err) {
-        showAlert(err.message || "Invalid or expired verification code.");
-        btn.disabled = false;
-      }
-    });
-
-    const resendBtn = document.getElementById("reg-otp-resend-btn");
-    resendBtn?.addEventListener("click", async () => {
-      if (!pendingRegistrationEmail) return;
-      try {
-        await resendRegistrationOtp(pendingRegistrationEmail);
-        showAlert("A fresh 6-digit verification code has been sent to your email.", "info");
-        startCooldownTimer(resendBtn, "Resend Code", 60);
-      } catch (err) {
-        showAlert(err.message || "Could not resend verification code.");
-      }
-    });
-
-    const backBtn = document.getElementById("reg-otp-back-btn");
-    backBtn?.addEventListener("click", () => {
-      registerOtpSection?.classList.add("hidden");
-      registerForm?.classList.remove("hidden");
-      loadRegisterCaptcha();
-      document.getElementById("reg-submit-btn").disabled = false;
-      alertEl?.classList.add("hidden");
-    });
-  }
 }
 
 // Forgot & Reset Password page

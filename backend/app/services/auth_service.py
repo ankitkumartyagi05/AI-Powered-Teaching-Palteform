@@ -276,7 +276,6 @@ async def register_user(
     ip_address: str = "unknown",
     response: Optional[Response] = None,
 ) -> TokenResponse:
-    settings = get_settings()
     email = data.email.strip().lower()
     limiter.check_rate_limit(f"reg:{ip_address}", max_requests=10, window_seconds=3600)
 
@@ -285,10 +284,11 @@ async def register_user(
         if getattr(existing, "is_verified", True):
             log_security_event("AUTH_REGISTER_FAIL", "register", "duplicate_email", email=email, ip_address=ip_address)
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered. Please sign in.")
-        # Existing unverified registration: update details for pending activation
+        # Registration is immediately activated; preserve compatibility with legacy unverified accounts.
         user = existing
         user.password_hash = hash_password(data.password)
         user.display_name = data.display_name.strip()
+        user.is_verified = True
         if data.date_of_birth:
             user.date_of_birth = data.date_of_birth
         user.guardian_name = data.guardian_name
@@ -304,9 +304,6 @@ async def register_user(
 
         validate_dob_and_guardian(data.date_of_birth, data.guardian_name, data.guardian_relationship, data.guardian_phone)
 
-        # Accounts start unverified in production or when REQUIRE_EMAIL_VERIFICATION is active
-        is_verified_initial = False if (settings.is_production or settings.REQUIRE_EMAIL_VERIFICATION) else True
-
         user = User(
             email=email,
             password_hash=hash_password(data.password),
@@ -316,7 +313,7 @@ async def register_user(
             guardian_relationship=data.guardian_relationship,
             guardian_phone=data.guardian_phone,
             guardian_email=str(data.guardian_email) if data.guardian_email else None,
-            is_verified=is_verified_initial,
+            is_verified=True,
         )
         db.add(user)
         await db.flush()
@@ -340,21 +337,6 @@ async def register_user(
                 ip_address=ip_address,
             )
             db.add(guardian_consent)
-
-    # Send the OTP before marking the registration as successful.
-    reg_otp = generate_recovery_otp()
-    if not await send_registration_otp_email(user.email, reg_otp, user.display_name):
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Unable to send the verification email. Please try again later.",
-        )
-    store_verification_otp(
-        email,
-        reg_otp,
-        purpose="signup",
-        expire_minutes=settings.OTP_EXPIRE_MINUTES,
-        max_attempts=settings.MAX_OTP_ATTEMPTS,
-    )
 
     log_security_event("AUTH_REGISTER_SUCCESS", "register", "created", user_id=user.id, email=email, ip_address=ip_address)
     return await issue_tokens(db, user, response=response)

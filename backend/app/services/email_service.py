@@ -9,6 +9,8 @@ from email.message import EmailMessage
 from email.utils import formataddr
 from typing import Dict, List, Optional
 
+import httpx
+
 from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -44,6 +46,16 @@ def get_mock_sent_emails() -> List[Dict[str, str]]:
 def clear_mock_sent_emails() -> None:
     """Clears captured mocked emails."""
     _mock_sent_emails.clear()
+
+
+def _capture_mock_email(to_email: str, subject: str, html_content: str, plain_text: str) -> None:
+    _mock_sent_emails.append({
+        "to": to_email,
+        "subject": subject,
+        "html": html_content,
+        "text": plain_text,
+        "timestamp": time.time(),
+    })
 
 
 def build_email_template(
@@ -201,13 +213,7 @@ async def send_smtp_email(
 
     # Requirement 1 & 2: Mock SMTP during testing / debugging / test runs
     if is_mock_smtp_enabled():
-        _mock_sent_emails.append({
-            "to": clean_to,
-            "subject": subject,
-            "html": html_content,
-            "text": plain_text,
-            "timestamp": time.time(),
-        })
+        _capture_mock_email(clean_to, subject, html_content, plain_text)
         logger.info("[MOCK_SMTP] Captured OTP email for %s: '%s'", clean_to, subject)
         return True
 
@@ -268,14 +274,72 @@ async def send_smtp_email(
         return False
 
 
+async def send_resend_email(
+    to_email: str,
+    subject: str,
+    html_content: str,
+    plain_text: str,
+) -> bool:
+    """Deliver transactional email through Resend's HTTPS API."""
+    clean_to = to_email.strip()
+    if is_mock_smtp_enabled():
+        _capture_mock_email(clean_to, subject, html_content, plain_text)
+        logger.info("[MOCK_EMAIL] Captured email for %s: '%s'", clean_to, subject)
+        return True
+
+    global _real_test_emails_sent
+    if os.environ.get("TEST_REAL_SMTP", "").lower() in ("true", "1"):
+        if _real_test_emails_sent >= MAX_REAL_TEST_EMAILS:
+            logger.warning(
+                "[EMAIL_RATE_CAP] Reached strict limit of %d real test emails. Skipping transmission to %s.",
+                MAX_REAL_TEST_EMAILS,
+                clean_to,
+            )
+            return True
+        _real_test_emails_sent += 1
+
+    settings = get_settings()
+    sender = (settings.SMTP_FROM_EMAIL or "").strip()
+    api_key = settings.RESEND_API_KEY.strip()
+    if not sender or not api_key:
+        logger.error("Resend email requires RESEND_API_KEY and a verified SMTP_FROM_EMAIL sender.")
+        return False
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={
+                    "from": formataddr((settings.SMTP_FROM_NAME or "PathZeo Learning", sender)),
+                    "to": [clean_to],
+                    "subject": subject,
+                    "html": html_content,
+                    "text": plain_text,
+                },
+            )
+            response.raise_for_status()
+        logger.info("Successfully delivered email via Resend API to %s", clean_to)
+        return True
+    except httpx.HTTPError:
+        logger.exception("Failed to send email via Resend API to %s", clean_to)
+        return False
+
+
 async def send_email(
     to_email: str,
     subject: str,
     html_content: str,
     plain_text: str,
 ) -> bool:
-    """Dispatches transactional email via direct SMTP."""
-    return await send_smtp_email(to_email, subject, html_content, plain_text)
+    """Dispatches transactional email via the configured provider."""
+    provider = get_settings().EMAIL_PROVIDER.strip().lower()
+    if provider == "resend":
+        return await send_resend_email(to_email, subject, html_content, plain_text)
+    if provider == "smtp":
+        return await send_smtp_email(to_email, subject, html_content, plain_text)
+    logger.error("Unsupported EMAIL_PROVIDER: %s", provider)
+    return False
 
 
 async def send_password_reset_otp_email(

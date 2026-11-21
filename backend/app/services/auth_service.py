@@ -275,7 +275,6 @@ async def register_user(
     data,
     ip_address: str = "unknown",
     response: Optional[Response] = None,
-    background_tasks: Optional[BackgroundTasks] = None,
 ) -> TokenResponse:
     settings = get_settings()
     email = data.email.strip().lower()
@@ -342,8 +341,13 @@ async def register_user(
             )
             db.add(guardian_consent)
 
-    # Generate and store registration confirmation OTP (5-minute expiry, max 5 attempts)
+    # Send the OTP before marking the registration as successful.
     reg_otp = generate_recovery_otp()
+    if not await send_registration_otp_email(user.email, reg_otp, user.display_name):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to send the verification email. Please try again later.",
+        )
     store_verification_otp(
         email,
         reg_otp,
@@ -351,12 +355,6 @@ async def register_user(
         expire_minutes=settings.OTP_EXPIRE_MINUTES,
         max_attempts=settings.MAX_OTP_ATTEMPTS,
     )
-
-    # Dispatch real registration verification email via SMTP
-    if background_tasks:
-        background_tasks.add_task(send_registration_otp_email, user.email, reg_otp, user.display_name)
-    else:
-        await send_registration_otp_email(user.email, reg_otp, user.display_name)
 
     log_security_event("AUTH_REGISTER_SUCCESS", "register", "created", user_id=user.id, email=email, ip_address=ip_address)
     return await issue_tokens(db, user, response=response)
@@ -674,7 +672,6 @@ async def resend_registration_otp(
     db: AsyncSession,
     email: str,
     ip_address: str = "unknown",
-    background_tasks: Optional[BackgroundTasks] = None,
 ) -> dict:
     """Resends registration verification OTP subject to 60-second cooldown and rate limits."""
     settings = get_settings()
@@ -688,6 +685,11 @@ async def resend_registration_otp(
         return {"message": "If an account matches this email, a fresh verification OTP has been sent."}
 
     reg_otp = generate_recovery_otp()
+    if not await send_registration_otp_email(user.email, reg_otp, user.display_name):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to send the verification email. Please try again later.",
+        )
     store_verification_otp(
         norm_email,
         reg_otp,
@@ -695,11 +697,6 @@ async def resend_registration_otp(
         expire_minutes=settings.OTP_EXPIRE_MINUTES,
         max_attempts=settings.MAX_OTP_ATTEMPTS,
     )
-
-    if background_tasks:
-        background_tasks.add_task(send_registration_otp_email, user.email, reg_otp, user.display_name)
-    else:
-        await send_registration_otp_email(user.email, reg_otp, user.display_name)
 
     log_security_event("AUTH_REG_OTP_RESENT", "register_resend", "dispatched", user_id=user.id, email=norm_email, ip_address=ip_address)
     return {"message": "If an account matches this email, a fresh verification OTP has been sent."}

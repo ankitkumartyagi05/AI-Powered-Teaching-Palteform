@@ -18,7 +18,7 @@
     <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" /></a>
     <a href="https://supabase.com/"><img src="https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white" alt="Supabase" /></a>
     <a href="https://ai.google.dev/"><img src="https://img.shields.io/badge/Google%20Gemini-3.8--Flash-8E75B2?style=for-the-badge&logo=google&logoColor=white" alt="Gemini" /></a>
-    <img src="https://img.shields.io/badge/Email-Direct%20SMTP-0284c7?style=for-the-badge&logo=gmail&logoColor=white" alt="Direct SMTP" />
+    <img src="https://img.shields.io/badge/Email-SMTP%20%2B%20HTTPS%20API-0284c7?style=for-the-badge&logo=gmail&logoColor=white" alt="SMTP and HTTPS email API" />
   </p>
 
   <p align="center">
@@ -62,7 +62,7 @@
     <td width="50%" valign="top">
       <h3>🛡️ Enterprise-Grade Security</h3>
       <ul>
-        <li><strong>Password Recovery via SMTP:</strong> Instant token/OTP delivery directly to Gmail with single-use SHA-256 tokens.</li>
+        <li><strong>Password Recovery Emails:</strong> Token/OTP delivery via SMTP or an HTTPS email API, with single-use SHA-256 tokens.</li>
         <li><strong>Two-Factor Authentication (MFA):</strong> TOTP Authenticator support with automatic prompt for 2FA-enabled accounts.</li>
         <li><strong>Under-18 Learner Protection:</strong> Native DOB calendar integration with automatic guardian consent enforcement.</li>
       </ul>
@@ -111,7 +111,7 @@
 | Domain | Status | Description |
 | :--- | :---: | :--- |
 | **Authentication** | 🟢 Complete | Multi-tenant auth with JWT, HttpOnly cookies, token rotation, and TOTP 2FA. |
-| **Password Recovery** | 🟢 Complete | Integrated with **Direct SMTP Relay** for automated OTP & recovery links. |
+| **Password Recovery** | 🟢 Complete | Integrated with SMTP and Resend HTTPS API for automated OTP & recovery links. |
 | **Guardian Gate** | 🟢 Complete | DOB calendar widget dynamically checks age; enforces guardian details for &lt;18. |
 | **Video Processing** | 🟢 Complete | Ingestion pipeline with YouTube transcripts, Whisper, and chunked study topics. |
 | **AI Study Assets** | 🟢 Complete | Structured study notes, key concept diagrams, and targeted exam questions. |
@@ -129,7 +129,7 @@ flowchart TD
     subgraph Security Layer
         API --> Guard[🛡️ Rate Limiter & Security Headers]
         Guard --> AuthServ[🔐 Auth & Session Service]
-        AuthServ --> SMTP[📧 Direct SMTP Delivery]
+        AuthServ --> SMTP[📧 SMTP or HTTPS Email API]
     end
 
     subgraph Data & AI Infrastructure
@@ -196,7 +196,7 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
   └──────────────┘                                     │ 2. Generate Opaque Token
                                                        ▼
   ┌──────────────┐    4. Send Email & OTP    ┌──────────────────┐
-  │ User's Gmail │ <──────────────────────── │ Direct SMTP Relay│
+  │ User's Inbox │ <──────────────────────── │ Email Provider  │
   └──────┬───────┘                           └──────────────────┘
          │
          │ 5. Paste Token & New Password
@@ -242,6 +242,8 @@ Browse to **`https://localhost:8000`** — Cookies will be automatically secured
 | `APP_ENV` | `development` | Set to `production` for production mode |
 | `DATABASE_URL` | SQLite / PostgreSQL | Async database connection string |
 | `SECRET_KEY` | `dev-secret...` | Cryptographic secret for signing JWT tokens (min 32 chars in prod) |
+| `EMAIL_PROVIDER` | `smtp` | `smtp` or `resend` (HTTPS API, useful when SMTP egress is blocked) |
+| `RESEND_API_KEY` | — | Resend API key when `EMAIL_PROVIDER=resend` |
 | `SMTP_USER` | `user@gmail.com` | SMTP username for automated password recovery and OTP emails |
 | `SMTP_PASSWORD` | `app-password` | SMTP app password for authentication |
 | `SMTP_HOST` / `SMTP_PORT` | `smtp.gmail.com` / `587` | SMTP server and port provided by your mail provider |
@@ -272,7 +274,7 @@ AI_PROVIDER=gemini
 GEMINI_API_KEY=your-gemini-key
 GEMINI_MODEL=gemini-3.8-flash
 
-# Email Service via Direct SMTP (replace with your provider's values)
+# Email Service (SMTP or Resend HTTPS API)
 EMAIL_PROVIDER=smtp
 SMTP_HOST=smtp.your-provider.com
 SMTP_PORT=587
@@ -329,16 +331,16 @@ PathZeo Learning is configured for zero-friction deployment on platforms like **
 * **Health Check Path:** `/health`
 
 > [!NOTE]
-> In production, provide all sensitive variables (`DATABASE_URL`, `SECRET_KEY`, `SMTP_PASSWORD`, `GEMINI_API_KEY`) through the cloud provider's encrypted dashboard. Never check `.env` into Git!
+> In production, provide all sensitive variables (`DATABASE_URL`, `SECRET_KEY`, `SMTP_PASSWORD` or `RESEND_API_KEY`, `GEMINI_API_KEY`) through the cloud provider's encrypted dashboard. Never check `.env` into Git!
 
-### SMTP delivery setup
+### Email delivery setup
 
-1. Copy `.env.example` to `.env` for local development. For deployment, set the same values as encrypted environment variables in the backend hosting provider.
-2. Set `SMTP_HOST`, `SMTP_PORT`, and `SMTP_FROM_EMAIL` to values from your mail provider. `SMTP_FROM_EMAIL` must be a sender address/domain verified by that provider.
-3. For authenticated SMTP, set both `SMTP_USER` and `SMTP_PASSWORD`. Use the provider's SMTP/app password rather than an account login password where required. For port `587`, use STARTTLS (`SMTP_USE_TLS=true`, `SMTP_USE_SSL=false`); for port `465`, use implicit TLS (`SMTP_USE_SSL=true`).
+1. Copy `.env.example` to `.env` for local development. For deployment, set the values as encrypted environment variables in the backend hosting provider.
+2. Use `EMAIL_PROVIDER=smtp` only when the host permits outbound SMTP. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM_EMAIL`, and, for authenticated SMTP, both `SMTP_USER` and `SMTP_PASSWORD`.
+3. If SMTP fails with a network error such as `Network is unreachable`, use the HTTPS API instead: set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `SMTP_FROM_EMAIL` to a sender address on a domain verified in Resend. HTTPS avoids SMTP ports; a verified sender/domain and Resend account are required.
 4. Restart/redeploy the backend after changing environment variables. Keep credentials out of Git and do not put them in frontend configuration.
 
-The app sends registration/resend OTPs, password-reset instructions, and email-change verification to the individual account's address. It does not broadcast private authentication messages to every account. Delivery depends on valid SMTP credentials, provider policy/quotas, and a verified sender; production startup rejects missing sender configuration or partially configured SMTP credentials.
+The app sends registration/resend OTPs, password-reset instructions, and email-change verification to the individual account's address. It does not broadcast private authentication messages to every account. Delivery depends on provider credentials, policy/quotas, and a verified sender; production startup validates the selected provider's required configuration.
 
 ---
 

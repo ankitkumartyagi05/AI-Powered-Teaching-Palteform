@@ -91,6 +91,37 @@ def test_signup_and_duplicate_signup(client: TestClient):
     assert "already registered" in r2.json()["detail"].lower()
 
 
+def test_signup_reports_email_delivery_failure_and_allows_retry(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    async def fail_delivery(*_args, **_kwargs):
+        return False
+
+    with monkeypatch.context() as delivery_patch:
+        delivery_patch.setattr("app.services.auth_service.send_registration_otp_email", fail_delivery)
+        failed = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "delivery_failure@example.com",
+                "password": "StrongPassword123!",
+                "display_name": "Delivery Failure",
+            },
+        )
+    assert failed.status_code == 503
+    assert "unable to send the verification email" in failed.json()["detail"].lower()
+
+    retry = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "delivery_failure@example.com",
+            "password": "StrongPassword123!",
+            "display_name": "Delivery Failure",
+        },
+    )
+    assert retry.status_code == 201
+    assert get_mock_sent_emails()[-1]["to"] == "delivery_failure@example.com"
+
+
 def test_otp_verification_correct_and_dashboard_access(client: TestClient):
     """Test 2: Correct OTP verification, single-use enforcement, and authenticated dashboard access."""
     email = "verify_student@example.com"

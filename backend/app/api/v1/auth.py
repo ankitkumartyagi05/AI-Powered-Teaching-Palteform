@@ -81,14 +81,13 @@ async def register(
     payload: RegisterRequest,
     request: Request,
     response: Response,
-    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
     ip = extract_client_ip(request)
     ok, reason = verify_captcha(payload.captcha_id, payload.captcha_code)
     if not ok:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reason)
-    tokens = await register_user(db, payload, ip_address=ip, response=response, background_tasks=background_tasks)
+    tokens = await register_user(db, payload, ip_address=ip, response=response)
     return tokens
 
 
@@ -109,11 +108,10 @@ async def verify_registration(
 async def resend_registration(
     payload: ResendOtpRequest,
     request: Request,
-    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
     ip = extract_client_ip(request)
-    return await resend_registration_otp(db, payload.email, ip_address=ip, background_tasks=background_tasks)
+    return await resend_registration_otp(db, payload.email, ip_address=ip)
 
 
 @router.post("/login", response_model=TokenResponse)

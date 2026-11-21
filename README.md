@@ -158,7 +158,7 @@ cp .env.example .env       # macOS / Linux
 ```
 
 > [!TIP]
-> Make sure to configure your `SMTP_USER` and `SMTP_PASSWORD` and `GEMINI_API_KEY` in `.env` to test email recovery and AI study features.
+> Configure your SMTP host, port, verified sender and (if required) username/password in `.env`, as well as `GEMINI_API_KEY`, to use email delivery and AI study features.
 
 ### 3️⃣ Set Up Python Environment
 ```bash
@@ -244,6 +244,8 @@ Browse to **`https://localhost:8000`** — Cookies will be automatically secured
 | `SECRET_KEY` | `dev-secret...` | Cryptographic secret for signing JWT tokens (min 32 chars in prod) |
 | `SMTP_USER` | `user@gmail.com` | SMTP username for automated password recovery and OTP emails |
 | `SMTP_PASSWORD` | `app-password` | SMTP app password for authentication |
+| `SMTP_HOST` / `SMTP_PORT` | `smtp.gmail.com` / `587` | SMTP server and port provided by your mail provider |
+| `SMTP_FROM_EMAIL` | `SMTP_USER` | Verified sender address shown to recipients |
 | `GEMINI_API_KEY` | `...` | Google Gemini API key for lecture comprehension & quiz generation |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Selected Gemini model |
 | `COOKIE_SECURE` | `false` | Set to `true` when running over HTTPS |
@@ -270,12 +272,16 @@ AI_PROVIDER=gemini
 GEMINI_API_KEY=your-gemini-key
 GEMINI_MODEL=gemini-3.8-flash
 
-# Email Service via Direct SMTP
+# Email Service via Direct SMTP (replace with your provider's values)
 EMAIL_PROVIDER=smtp
-SMTP_HOST=smtp.gmail.com
+SMTP_HOST=smtp.your-provider.com
 SMTP_PORT=587
-SMTP_USER=your-email@gmail.com
-SMTP_PASSWORD=your-app-password
+SMTP_USE_TLS=true
+SMTP_USE_SSL=false
+SMTP_USER=your-smtp-username
+SMTP_PASSWORD=your-smtp-password
+SMTP_FROM_NAME="PathZeo Learning"
+SMTP_FROM_EMAIL=verified-sender@your-domain.com
 
 COOKIE_SECURE=false
 ENFORCE_HTTPS=false
@@ -324,6 +330,15 @@ PathZeo Learning is configured for zero-friction deployment on platforms like **
 
 > [!NOTE]
 > In production, provide all sensitive variables (`DATABASE_URL`, `SECRET_KEY`, `SMTP_PASSWORD`, `GEMINI_API_KEY`) through the cloud provider's encrypted dashboard. Never check `.env` into Git!
+
+### SMTP delivery setup
+
+1. Copy `.env.example` to `.env` for local development. For deployment, set the same values as encrypted environment variables in the backend hosting provider.
+2. Set `SMTP_HOST`, `SMTP_PORT`, and `SMTP_FROM_EMAIL` to values from your mail provider. `SMTP_FROM_EMAIL` must be a sender address/domain verified by that provider.
+3. For authenticated SMTP, set both `SMTP_USER` and `SMTP_PASSWORD`. Use the provider's SMTP/app password rather than an account login password where required. For port `587`, use STARTTLS (`SMTP_USE_TLS=true`, `SMTP_USE_SSL=false`); for port `465`, use implicit TLS (`SMTP_USE_SSL=true`).
+4. Restart/redeploy the backend after changing environment variables. Keep credentials out of Git and do not put them in frontend configuration.
+
+The app sends registration/resend OTPs, password-reset instructions, and email-change verification to the individual account's address. It does not broadcast private authentication messages to every account. Delivery depends on valid SMTP credentials, provider policy/quotas, and a verified sender; production startup rejects missing sender configuration or partially configured SMTP credentials.
 
 ---
 

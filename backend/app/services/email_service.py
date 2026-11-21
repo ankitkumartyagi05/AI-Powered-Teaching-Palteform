@@ -171,7 +171,9 @@ def _dispatch_smtp_sync(
     msg.set_content(plain_text)
     msg.add_alternative(html_content, subtype="html")
 
-    clean_pwd = password.replace(" ", "") if password else ""
+    clean_pwd = password.strip() if password else ""
+    if clean_pwd and ("gmail.com" in host.lower() or "googlemail.com" in host.lower()):
+        clean_pwd = clean_pwd.replace(" ", "")
 
     if use_ssl or port == 465:
         with smtplib.SMTP_SSL(host, port, timeout=timeout) as server:
@@ -229,12 +231,17 @@ async def send_smtp_email(
     from_name = settings.SMTP_FROM_NAME or "PathZeo Learning"
     from_email = settings.SMTP_FROM_EMAIL or user or "no-reply@pathzeo.com"
 
-    if not host or not user or not password:
+    if not host or not from_email:
         logger.warning(
-            "SMTP is not fully configured (host=%s, user=%s). Cannot dispatch email to %s.",
+            "SMTP host or sender address is not configured (host=%s, sender=%s). Cannot dispatch email to %s.",
             host,
-            user,
+            from_email,
             to_email,
+        )
+        return False
+    if bool(user) != bool(password):
+        logger.error(
+            "SMTP authentication is incomplete; configure both SMTP_USER and SMTP_PASSWORD or neither."
         )
         return False
 
@@ -258,7 +265,6 @@ async def send_smtp_email(
         return True
     except Exception as exc:
         logger.exception("Failed to send email via SMTP (%s:%s) to %s: %s", host, port, clean_to, exc)
-        return False
         return False
 
 

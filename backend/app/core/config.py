@@ -82,6 +82,12 @@ class Settings(BaseSettings):
                 raise ValueError("Production SECRET_KEY must be a cryptographically random string of at least 32 characters.")
             if self.ALLOWED_ORIGINS.strip() == "*":
                 raise ValueError("CORS wildcard '*' is prohibited in production. Explicit origins are required.")
+            if not self.SMTP_HOST.strip():
+                raise ValueError("SMTP_HOST must be configured in production.")
+            if bool(self.SMTP_USER) != bool(self.SMTP_PASSWORD):
+                raise ValueError("Set both SMTP_USER and SMTP_PASSWORD, or leave both empty for an unauthenticated relay.")
+            if not (self.SMTP_FROM_EMAIL or self.SMTP_USER):
+                raise ValueError("Set SMTP_FROM_EMAIL or SMTP_USER as the sender address in production.")
             self.COOKIE_SECURE = True
             # Never bypass email verification in production
             self.REQUIRE_EMAIL_VERIFICATION = True

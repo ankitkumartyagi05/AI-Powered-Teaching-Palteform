@@ -37,6 +37,7 @@ from app.schemas.auth import (
     ProfileUpdateRequest,
     RefreshRequest,
     RegisterRequest,
+    RegistrationResponse,
     RequestEmailChange,
     ResendOtpRequest,
     ResetPasswordRequest,
@@ -44,6 +45,7 @@ from app.schemas.auth import (
     TotpSetupResponse,
     TotpVerifyRequest,
     UserResponse,
+    VerifyPasswordResetOtpRequest,
     VerifyRegistrationOtpRequest,
 )
 from app.services.captcha_service import generate_captcha, verify_captcha
@@ -64,6 +66,7 @@ from app.services.auth_service import (
     user_to_response,
     validate_dob_and_guardian,
     verify_registration_account,
+    verify_password_reset_otp,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -76,7 +79,7 @@ async def get_captcha():
     return CaptchaResponse(captcha_id=captcha_id, captcha_svg=svg)
 
 
-@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/register", response_model=RegistrationResponse, status_code=status.HTTP_201_CREATED)
 async def register(
     payload: RegisterRequest,
     request: Request,
@@ -100,7 +103,9 @@ async def verify_registration(
     db: AsyncSession = Depends(get_db),
 ):
     ip = extract_client_ip(request)
-    return await verify_registration_account(db, payload.email, payload.otp, ip_address=ip, response=response)
+    result = await verify_registration_account(db, payload.email, payload.otp, ip_address=ip, response=response)
+    invalidate_user_cache(result["user"].id)
+    return result
 
 
 @router.post("/register/resend-otp")
@@ -126,7 +131,7 @@ async def login(
     ok, reason = verify_captcha(payload.captcha_id, payload.captcha_code)
     if not ok:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reason)
-    return await login_user(
+    result = await login_user(
         db,
         payload.email,
         payload.password,
@@ -136,6 +141,8 @@ async def login(
         response=response,
         background_tasks=background_tasks,
     )
+    invalidate_user_cache(result.user.id)
+    return result
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -181,12 +188,21 @@ async def logout(
 async def forgot_password(
     payload: ForgotPasswordRequest,
     request: Request,
-    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
     """Generates cryptographically random single-use reset token and prevents enumeration."""
     ip = extract_client_ip(request)
-    return await create_password_reset(db, payload.email, ip_address=ip, background_tasks=background_tasks)
+    return await create_password_reset(db, payload.email, ip_address=ip)
+
+
+@router.post("/forgot-password/verify-otp")
+async def verify_forgot_password_otp(
+    payload: VerifyPasswordResetOtpRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    ip = extract_client_ip(request)
+    return await verify_password_reset_otp(db, payload.email, payload.otp, ip_address=ip)
 
 
 @router.post("/reset-password")
@@ -204,7 +220,6 @@ async def reset_password(
 async def request_email_change(
     payload: RequestEmailChange,
     request: Request,
-    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -216,7 +231,6 @@ async def request_email_change(
         payload.current_password,
         payload.new_email,
         ip_address=ip,
-        background_tasks=background_tasks,
     )
 
 
@@ -227,7 +241,7 @@ async def confirm_email(
     db: AsyncSession = Depends(get_db),
 ):
     ip = extract_client_ip(request)
-    return await confirm_email_change(db, payload.token, ip_address=ip)
+    return await confirm_email_change(db, payload.email, payload.token, ip_address=ip)
 
 
 @router.get("/mfa/setup", response_model=TotpSetupResponse)

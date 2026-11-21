@@ -1,5 +1,5 @@
 -- PathZeo Learning (VIDYORA AI Engine) - Complete PostgreSQL 16 Schema
--- 18 tables matching SQLAlchemy models & Alembic migrations
+-- PostgreSQL schema matching SQLAlchemy models & Alembic migrations
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
@@ -49,6 +49,21 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
     used_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS email_otps (
+    id UUID PRIMARY KEY,
+    email VARCHAR(320) NOT NULL,
+    purpose VARCHAR(32) NOT NULL,
+    otp_hash VARCHAR(64) NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_sent_at TIMESTAMP NOT NULL,
+    verified BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_email_otps_email_purpose UNIQUE (email, purpose)
+);
+
+CREATE INDEX IF NOT EXISTS ix_email_otps_email ON email_otps(email);
 
 CREATE TABLE IF NOT EXISTS videos (
     id CHAR(36) PRIMARY KEY,

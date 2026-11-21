@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import List, Optional
+from urllib.parse import urlparse
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import model_validator
 
@@ -57,29 +58,36 @@ class Settings(BaseSettings):
     SSL_KEYFILE: Optional[str] = None
     SSL_CERTFILE: Optional[str] = None
 
-    # Email Delivery Configuration
-    EMAIL_PROVIDER: str = "smtp"
-    RESEND_API_KEY: str = ""
-    SMTP_HOST: str = "smtp.gmail.com"
-    SMTP_PORT: int = 587
-    SMTP_USER: Optional[str] = None
-    SMTP_PASSWORD: Optional[str] = None
-    SMTP_USE_TLS: bool = True
-    SMTP_USE_SSL: bool = False
-    SMTP_FROM_NAME: str = "PathZeo Learning"
-    SMTP_FROM_EMAIL: Optional[str] = None
+    # Brevo Transactional Email API
+    BREVO_API_KEY: str = ""
+    BREVO_SENDER_EMAIL: str = ""
+    BREVO_SENDER_NAME: str = "AI Teaching Platform"
+    BREVO_API_URL: str = "https://api.brevo.com/v3/smtp/email"
+    OTP_HASH_SECRET: str = ""
 
     FRONTEND_URL: str = "http://localhost:8000"
     OTP_EXPIRE_MINUTES: int = 5
     OTP_COOLDOWN_SECONDS: int = 60
     MAX_OTP_ATTEMPTS: int = 5
-    REQUIRE_EMAIL_VERIFICATION: bool = False
+    REQUIRE_EMAIL_VERIFICATION: bool = True
 
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
-        email_provider = self.EMAIL_PROVIDER.strip().lower()
-        if email_provider not in {"smtp", "resend"}:
-            raise ValueError("EMAIL_PROVIDER must be either 'smtp' or 'resend'.")
+        if self.OTP_EXPIRE_MINUTES != 5:
+            raise ValueError("OTP_EXPIRE_MINUTES must be 5.")
+        if self.OTP_COOLDOWN_SECONDS != 60:
+            raise ValueError("OTP_COOLDOWN_SECONDS must be 60.")
+        if self.MAX_OTP_ATTEMPTS != 5:
+            raise ValueError("MAX_OTP_ATTEMPTS must be 5.")
+
+        api_url = urlparse(self.BREVO_API_URL)
+        if (
+            api_url.scheme != "https"
+            or api_url.hostname != "api.brevo.com"
+            or api_url.path != "/v3/smtp/email"
+            or api_url.port not in (None, 443)
+        ):
+            raise ValueError("BREVO_API_URL must use the official HTTPS Transactional Email endpoint.")
 
         # Enforce secure secrets in production
         if self.APP_ENV.lower() in ("production", "prod"):
@@ -87,18 +95,14 @@ class Settings(BaseSettings):
                 raise ValueError("Production SECRET_KEY must be a cryptographically random string of at least 32 characters.")
             if self.ALLOWED_ORIGINS.strip() == "*":
                 raise ValueError("CORS wildcard '*' is prohibited in production. Explicit origins are required.")
-            if email_provider == "smtp":
-                if not self.SMTP_HOST.strip():
-                    raise ValueError("SMTP_HOST must be configured in production.")
-                if bool(self.SMTP_USER) != bool(self.SMTP_PASSWORD):
-                    raise ValueError("Set both SMTP_USER and SMTP_PASSWORD, or leave both empty for an unauthenticated relay.")
-                if not (self.SMTP_FROM_EMAIL or self.SMTP_USER):
-                    raise ValueError("Set SMTP_FROM_EMAIL or SMTP_USER as the sender address in production.")
-            else:
-                if not self.RESEND_API_KEY.strip():
-                    raise ValueError("RESEND_API_KEY must be configured when EMAIL_PROVIDER is 'resend'.")
-                if not (self.SMTP_FROM_EMAIL or "").strip():
-                    raise ValueError("SMTP_FROM_EMAIL must be a verified sender address when EMAIL_PROVIDER is 'resend'.")
+            if not self.BREVO_API_KEY.strip():
+                raise ValueError("BREVO_API_KEY must be configured in production.")
+            if not self.BREVO_SENDER_EMAIL.strip():
+                raise ValueError("BREVO_SENDER_EMAIL must be configured in production.")
+            if len(self.OTP_HASH_SECRET) < 32:
+                raise ValueError("OTP_HASH_SECRET must be at least 32 characters in production.")
+            if self.OTP_HASH_SECRET == self.SECRET_KEY:
+                raise ValueError("OTP_HASH_SECRET must be different from SECRET_KEY.")
             self.COOKIE_SECURE = True
             # Never bypass email verification in production
             self.REQUIRE_EMAIL_VERIFICATION = True

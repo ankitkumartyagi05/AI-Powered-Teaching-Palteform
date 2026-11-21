@@ -12,11 +12,13 @@ TEST_DB = BACKEND_DIR / "test_security.db"
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_DB.as_posix()}"
 os.environ["APP_ENV"] = "development"
 os.environ["SECRET_KEY"] = "super-secret-cryptographic-key-for-test-suite-32chars"
+os.environ["OTP_HASH_SECRET"] = "separate-otp-hmac-secret-for-test-suite-32chars"
 
 from app.main import app
 from app.core.rate_limit import limiter
 from app.core.mfa import generate_totp_secret, verify_totp_code
 import pyotp
+from auth_helpers import latest_otp, register_verified
 
 
 @pytest.fixture(scope="module")
@@ -89,15 +91,12 @@ def test_6_secure_jwt_secrets_signature_and_expired_tokens(client: TestClient):
 
 def test_8_refresh_token_rotation_and_reuse_detection(client: TestClient):
     """Req 8: Refresh token rotation and automatic reuse detection (token family invalidation)."""
-    reg = client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "rotation_user@example.com",
-            "password": "SecurePassword123!",
-            "display_name": "Rotation User",
-        },
+    reg = register_verified(
+        client,
+        "rotation_user@example.com",
+        password="SecurePassword123!",
+        display_name="Rotation User",
     )
-    assert reg.status_code == 201
     r_token_1 = reg.json()["refresh_token"]
 
     # Rotate 1: exchange r_token_1 for r_token_2
@@ -142,13 +141,11 @@ def test_9_session_revocation_on_logout(client: TestClient):
 def test_10_database_driven_role_verification_and_privilege_escalation(client: TestClient):
     """Req 10: Database-driven role verification & unauthorized access prevention."""
     # Register normal student
-    reg = client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "student_normal@example.com",
-            "password": "SecurePassword123!",
-            "display_name": "Student",
-        },
+    reg = register_verified(
+        client,
+        "student_normal@example.com",
+        password="SecurePassword123!",
+        display_name="Student",
     )
     student_token = reg.json()["access_token"]
 
@@ -160,44 +157,27 @@ def test_10_database_driven_role_verification_and_privilege_escalation(client: T
 
 def test_11_12_password_reset_and_session_revocation(client: TestClient):
     """Req 11 & 12: Single-use password reset tokens and session revocation."""
-    reg = client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "reset_target@example.com",
-            "password": "OldPassword123!",
-            "display_name": "Reset Target",
-        },
+    reg = register_verified(
+        client,
+        "reset_target@example.com",
+        password="OldPassword123!",
+        display_name="Reset Target",
     )
     old_refresh = reg.json()["refresh_token"]
 
-    # In database, simulate password reset token creation
-    from app.services.auth_service import hash_token
-    from app.models import PasswordResetToken, User
-    from app.core.database import AsyncSessionLocal
-    from sqlalchemy import select
-    import asyncio
-    from datetime import datetime, timezone, timedelta
-
-    raw_token = "single-use-secure-token-123456"
-
-    async def _add_token():
-        async with AsyncSessionLocal() as session:
-            u = (await session.execute(select(User).where(User.email == "reset_target@example.com"))).scalar_one()
-            session.add(
-                PasswordResetToken(
-                    user_id=u.id,
-                    token_hash=hash_token(raw_token),
-                    expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=15),
-                )
-            )
-            await session.commit()
-
-    asyncio.run(_add_token())
+    email = "reset_target@example.com"
+    client.post("/api/v1/auth/forgot-password", json={"email": email})
+    reset_code = latest_otp(email, "password reset")
+    verified_code = client.post(
+        "/api/v1/auth/forgot-password/verify-otp",
+        json={"email": email, "otp": reset_code},
+    )
+    assert verified_code.status_code == 200
 
     # Complete reset
     reset_res = client.post(
         "/api/v1/auth/reset-password",
-        json={"token": raw_token, "new_password": "BrandNewPassword456!"},
+        json={"token": verified_code.json()["reset_token"], "new_password": "BrandNewPassword456!"},
     )
     assert reset_res.status_code == 200
     assert "Existing sessions have been revoked" in reset_res.json()["message"]
@@ -205,7 +185,7 @@ def test_11_12_password_reset_and_session_revocation(client: TestClient):
     # Token must be single-use: replay must fail
     replay_reset = client.post(
         "/api/v1/auth/reset-password",
-        json={"token": raw_token, "new_password": "BrandNewPassword456!"},
+        json={"token": verified_code.json()["reset_token"], "new_password": "BrandNewPassword456!"},
     )
     assert replay_reset.status_code == 400
 
@@ -245,6 +225,17 @@ def test_13_secure_email_change_with_reauth(client: TestClient):
         json={"current_password": "BrandNewPassword456!", "new_email": "updated_target@example.com"},
     )
     assert good_req.status_code == 200
+    change_code = latest_otp("updated_target@example.com", "email change")
+    invalid_code = client.post(
+        "/api/v1/auth/email/confirm-change",
+        json={"email": "updated_target@example.com", "token": "000000" if change_code != "000000" else "000001"},
+    )
+    assert invalid_code.status_code == 400
+    confirmed = client.post(
+        "/api/v1/auth/email/confirm-change",
+        json={"email": "UPDATED_TARGET@example.com", "token": change_code},
+    )
+    assert confirmed.status_code == 200
 
 
 def test_14_oauth_state_and_pkce(client: TestClient):
@@ -266,10 +257,7 @@ def test_14_oauth_state_and_pkce(client: TestClient):
 def test_15_backend_authorization_ownership_enforcement(client: TestClient):
     """Req 15: Backend authorization for every protected endpoint (prevent IDOR)."""
     # User A creates a lecture
-    login_a = client.post(
-        "/api/v1/auth/register",
-        json={"email": "user_a@example.com", "password": "Password123!", "display_name": "User A"},
-    )
+    login_a = register_verified(client, "user_a@example.com", password="Password123!", display_name="User A")
     token_a = login_a.json()["access_token"]
     vid_a = client.post(
         "/api/v1/videos/youtube",
@@ -278,10 +266,7 @@ def test_15_backend_authorization_ownership_enforcement(client: TestClient):
     ).json()["video"]["id"]
 
     # User B logs in
-    login_b = client.post(
-        "/api/v1/auth/register",
-        json={"email": "user_b@example.com", "password": "Password123!", "display_name": "User B"},
-    )
+    login_b = register_verified(client, "user_b@example.com", password="Password123!", display_name="User B")
     token_b = login_b.json()["access_token"]
 
     # User B attempts to access User A's lecture or stream

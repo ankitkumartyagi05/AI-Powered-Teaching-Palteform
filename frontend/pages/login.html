@@ -81,7 +81,7 @@
             <label class="form-label" for="login-email-otp">6-Digit Verification Code</label>
             <input id="login-email-otp" class="form-control" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="123456" style="text-align:center; font-size:1.3rem; letter-spacing:0.25em; font-family:monospace;" />
             <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.4rem;">
-              <span class="form-help" style="margin:0;">Expires in 5 minutes.</span>
+              <span class="form-help" id="login-otp-expiration" style="margin:0;">Expires in 5:00.</span>
               <button type="button" class="btn btn-ghost btn-sm" id="login-resend-otp-btn" style="font-size:0.8rem; color:#38bdf8; padding:0.15rem 0.5rem;">Resend Code</button>
             </div>
           </div>

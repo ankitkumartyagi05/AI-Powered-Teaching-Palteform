@@ -1,96 +1,32 @@
 import asyncio
-from email.message import EmailMessage
+import logging
 from types import SimpleNamespace
 
+import httpx
+import pytest
+
 from app.core.config import Settings
-from app.services.email_service import _dispatch_smtp_sync, send_email
+from app.services.email_service import (
+    EmailDeliveryError,
+    clear_mock_sent_emails,
+    get_mock_sent_emails,
+    send_email,
+    send_registration_otp_email,
+)
 
 
-class FakeSMTP:
-    def __init__(self, host, port, timeout):
-        self.host = host
-        self.port = port
-        self.timeout = timeout
-        self.started_tls = False
-        self.logged_in = None
-        self.sent_message = None
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_args):
-        return False
-
-    def starttls(self):
-        self.started_tls = True
-
-    def login(self, user, password):
-        self.logged_in = (user, password)
-
-    def send_message(self, message):
-        self.sent_message = message
-
-
-def test_custom_smtp_relay_can_send_without_authentication(monkeypatch):
-    smtp = FakeSMTP("mail.example.test", 587, 15.0)
-    monkeypatch.setattr("app.services.email_service.smtplib.SMTP", lambda *args, **kwargs: smtp)
-
-    delivered = _dispatch_smtp_sync(
-        host="mail.example.test",
-        port=587,
-        user=None,
-        password=None,
-        from_name="PathZeo",
-        from_email="verified@example.test",
-        to_email="learner@example.test",
-        subject="Verification",
-        html_content="<p>Code</p>",
-        plain_text="Code",
-        use_tls=True,
-        use_ssl=False,
-    )
-
-    assert delivered is True
-    assert smtp.started_tls is True
-    assert smtp.logged_in is None
-    assert isinstance(smtp.sent_message, EmailMessage)
-    assert smtp.sent_message["To"] == "learner@example.test"
-
-
-def test_custom_smtp_preserves_password_spaces(monkeypatch):
-    smtp = FakeSMTP("smtp.example.test", 587, 15.0)
-    monkeypatch.setattr("app.services.email_service.smtplib.SMTP", lambda *args, **kwargs: smtp)
-
-    _dispatch_smtp_sync(
-        host="smtp.example.test",
-        port=587,
-        user="smtp-user",
-        password="  custom pass phrase  ",
-        from_name="PathZeo",
-        from_email="verified@example.test",
-        to_email="learner@example.test",
-        subject="Verification",
-        html_content="<p>Code</p>",
-        plain_text="Code",
-        use_tls=True,
-        use_ssl=False,
-    )
-
-    assert smtp.logged_in == ("smtp-user", "custom pass phrase")
-
-
-def test_resend_provider_sends_through_https_api(monkeypatch):
+def test_brevo_api_sends_transactional_email_over_https(monkeypatch):
     settings = SimpleNamespace(
-        EMAIL_PROVIDER="resend",
-        RESEND_API_KEY="test-api-key",
-        SMTP_FROM_NAME="PathZeo",
-        SMTP_FROM_EMAIL="verified@example.test",
+        BREVO_API_KEY="test-api-key",
+        BREVO_SENDER_EMAIL="verified@example.test",
+        BREVO_SENDER_NAME="AI Teaching Platform",
+        BREVO_API_URL="https://api.brevo.com/v3/smtp/email",
     )
     request = {}
 
     class FakeResponse:
         def raise_for_status(self):
-            pass
+            return None
 
     class FakeAsyncClient:
         def __init__(self, timeout):
@@ -107,33 +43,77 @@ def test_resend_provider_sends_through_https_api(monkeypatch):
             return FakeResponse()
 
     monkeypatch.setattr("app.services.email_service.get_settings", lambda: settings)
-    monkeypatch.setattr("app.services.email_service.is_mock_smtp_enabled", lambda: False)
+    monkeypatch.setattr("app.services.email_service.is_mock_email_enabled", lambda: False)
     monkeypatch.setattr("app.services.email_service.httpx.AsyncClient", FakeAsyncClient)
 
-    delivered = asyncio.run(
-        send_email("learner@example.test", "Verification", "<p>Code</p>", "Code")
-    )
+    asyncio.run(send_email("Learner@Example.test ", "Verification", "<p>Code</p>", "Code"))
 
-    assert delivered is True
-    assert request["url"] == "https://api.resend.com/emails"
-    assert request["headers"]["Authorization"] == "Bearer test-api-key"
+    assert request["url"] == settings.BREVO_API_URL
+    assert request["headers"]["api-key"] == "test-api-key"
+    assert request["headers"]["Content-Type"] == "application/json"
     assert request["json"] == {
-        "from": "PathZeo <verified@example.test>",
-        "to": ["learner@example.test"],
+        "sender": {"name": "AI Teaching Platform", "email": "verified@example.test"},
+        "to": [{"email": "learner@example.test"}],
         "subject": "Verification",
-        "html": "<p>Code</p>",
-        "text": "Code",
+        "htmlContent": "<p>Code</p>",
+        "textContent": "Code",
     }
 
 
-def test_production_resend_configuration_does_not_require_smtp():
+def test_brevo_failures_are_reported_without_logging_the_api_key(monkeypatch, caplog):
+    api_key = "private-test-api-key"
+    settings = SimpleNamespace(
+        BREVO_API_KEY=api_key,
+        BREVO_SENDER_EMAIL="verified@example.test",
+        BREVO_SENDER_NAME="AI Teaching Platform",
+        BREVO_API_URL="https://api.brevo.com/v3/smtp/email",
+    )
+
+    class FakeAsyncClient:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        async def post(self, *_args, **_kwargs):
+            request = httpx.Request("POST", "https://api.brevo.com/v3/smtp/email")
+            response = httpx.Response(503, request=request)
+            raise httpx.HTTPStatusError("provider failure", request=request, response=response)
+
+    monkeypatch.setattr("app.services.email_service.get_settings", lambda: settings)
+    monkeypatch.setattr("app.services.email_service.is_mock_email_enabled", lambda: False)
+    monkeypatch.setattr("app.services.email_service.httpx.AsyncClient", FakeAsyncClient)
+
+    with caplog.at_level(logging.ERROR), pytest.raises(EmailDeliveryError):
+        asyncio.run(send_email("learner@example.test", "Verification", "<p>Code</p>", "Code"))
+
+    assert api_key not in caplog.text
+
+
+def test_mocked_otp_email_captures_message_without_logging_code(caplog):
+    clear_mock_sent_emails()
+    otp = "123456"
+
+    with caplog.at_level(logging.INFO):
+        asyncio.run(send_registration_otp_email("learner@example.test", otp, "Learner"))
+
+    assert len(get_mock_sent_emails()) == 1
+    assert otp in get_mock_sent_emails()[0]["text"]
+    assert otp not in caplog.text
+
+
+def test_production_settings_require_distinct_brevo_and_otp_secrets():
     settings = Settings(
         APP_ENV="production",
         SECRET_KEY="secure-production-key-with-more-than-32-characters",
-        EMAIL_PROVIDER="resend",
-        RESEND_API_KEY="test-api-key",
-        SMTP_FROM_EMAIL="verified@example.test",
-        SMTP_HOST="",
+        BREVO_API_KEY="test-api-key",
+        BREVO_SENDER_EMAIL="verified@example.test",
+        OTP_HASH_SECRET="different-random-otp-secret-with-at-least-32-chars",
     )
 
-    assert settings.EMAIL_PROVIDER == "resend"
+    assert settings.BREVO_API_URL == "https://api.brevo.com/v3/smtp/email"
+    assert settings.OTP_HASH_SECRET != settings.SECRET_KEY

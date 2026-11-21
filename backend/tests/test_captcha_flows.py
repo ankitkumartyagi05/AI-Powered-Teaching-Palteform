@@ -11,7 +11,7 @@ TEST_DB = BACKEND_DIR / "test_captcha.db"
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_DB.as_posix()}"
 os.environ["APP_ENV"] = "development"
 os.environ["SECRET_KEY"] = "super-secret-cryptographic-key-for-test-suite-32chars"
-os.environ["MOCK_SMTP"] = "true"
+os.environ["OTP_HASH_SECRET"] = "separate-otp-hmac-secret-for-test-suite-32chars"
 
 from app.main import app
 from app.services.captcha_service import (
@@ -21,6 +21,7 @@ from app.services.captcha_service import (
     CaptchaEntry,
 )
 from app.core.security import hash_token
+from auth_helpers import verify_registration
 
 
 @pytest.fixture(scope="module")
@@ -86,6 +87,7 @@ def test_login_with_captcha_validation(client: TestClient):
         "/api/v1/auth/register",
         json={"email": "captcha_user@example.com", "password": "Password123!", "display_name": "Captcha User"},
     )
+    verify_registration(client, "captcha_user@example.com")
 
     # 1. Attempt login with invalid captcha
     bad_login = client.post(
@@ -148,4 +150,6 @@ def test_register_with_captcha_validation(client: TestClient):
         },
     )
     assert good_reg.status_code == 201
-    assert "access_token" in good_reg.json()
+    assert "access_token" not in good_reg.json()
+    verified = verify_registration(client, "new_captcha_reg@example.com")
+    assert "access_token" in verified.json()

@@ -36,6 +36,10 @@ export async function forgotPassword(email) {
   return apiPost("/auth/forgot-password", { email });
 }
 
+export async function verifyPasswordResetOtp(payload) {
+  return apiPost("/auth/forgot-password/verify-otp", payload);
+}
+
 export async function resetPassword(payload) {
   return apiPost("/auth/reset-password", payload);
 }

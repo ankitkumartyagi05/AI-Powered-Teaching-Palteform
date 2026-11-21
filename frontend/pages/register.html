@@ -123,6 +123,19 @@
           <button type="submit" class="btn btn-primary btn-block btn-lg" id="reg-submit-btn">Create Account →</button>
         </form>
 
+        <section id="reg-otp-panel" class="hidden">
+          <p class="text-secondary">Enter the six-digit code sent to <strong id="reg-otp-email"></strong>.</p>
+          <form id="reg-otp-form">
+            <div class="form-group">
+              <label class="form-label" for="reg-otp">Email verification code</label>
+              <input id="reg-otp" class="form-control" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="123456" style="text-align:center; font-size:1.3rem; letter-spacing:0.25em; font-family:monospace;" />
+              <span id="reg-otp-expiration" class="form-help">Code expires in 5:00.</span>
+            </div>
+            <button type="submit" class="btn btn-primary btn-block" id="reg-verify-btn">Verify Email</button>
+          </form>
+          <button type="button" class="btn btn-ghost btn-block mt-2" id="reg-resend-otp-btn">Resend Code</button>
+        </section>
+
         <p class="text-secondary mt-3" style="text-align:center; font-size:0.9rem;">
           Already have an account? <a href="./login.html">Sign in</a>
         </p>

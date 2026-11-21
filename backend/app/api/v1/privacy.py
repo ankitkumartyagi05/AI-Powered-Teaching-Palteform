@@ -360,7 +360,7 @@ async def submit_grievance(
     await db.commit()
     await db.refresh(ticket)
 
-    # Attempt acknowledgement email via SMTP
+    # Send the acknowledgement through the configured transactional email API.
     ack_subject = f"[{ticket_num}] Grievance Acknowledgement — PathZeo Learning"
     ack_body = (
         f"Dear {ticket.complainant_name},\n\n"

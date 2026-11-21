@@ -1,11 +1,10 @@
-import logging
+import base64
+import hashlib
+import hmac
 import secrets
-import time
-from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
-logger = logging.getLogger(__name__)
-from typing import Dict, Optional, Tuple
+from typing import Optional
 from fastapi import BackgroundTasks, HTTPException, Response, status
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,9 +20,10 @@ from app.core.security import (
     hash_token,
     verify_password,
 )
-from app.models import ConsentRecord, EmailChangeRequest, PasswordResetToken, RefreshToken, User, Video
+from app.models import ConsentRecord, EmailChangeRequest, EmailOTP, RefreshToken, User, Video
 from app.schemas.auth import TokenResponse, UserResponse
 from app.services.email_service import (
+    EmailDeliveryError,
     send_email_change_otp_email,
     send_password_reset_otp_email,
     send_registration_otp_email,
@@ -166,108 +166,164 @@ def generate_recovery_otp() -> str:
     return f"{secrets.randbelow(900000) + 100000}"
 
 
-@dataclass
-class OtpEntry:
-    token_hash: str
-    expires_at: float
-    attempts: int = 0
-    max_attempts: int = 5
-    purpose: str = "signup"
+def hash_email_otp(email: str, otp: str, purpose: str) -> str:
+    """Hash an OTP with a dedicated secret and bind it to its email and purpose."""
+    secret = get_settings().OTP_HASH_SECRET
+    if len(secret) < 32 or secret == get_settings().SECRET_KEY:
+        raise RuntimeError("Configure a distinct OTP_HASH_SECRET of at least 32 characters.")
+    message = f"{purpose}:{email.strip().lower()}:{otp.strip()}".encode("utf-8")
+    return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
-_active_otps: Dict[str, OtpEntry] = {}
-_registration_otps: Dict[str, Tuple[str, float]] = {}  # Compatibility reference
+def _limit_otp_send(ip_address: str, email: str, purpose: str) -> None:
+    norm_email = email.strip().lower()
+    limiter.check_rate_limit(
+        f"otp_send:ip:{purpose}:{ip_address}", max_requests=5, window_seconds=900
+    )
+    limiter.check_rate_limit(
+        f"otp_send:email:{purpose}:{norm_email}", max_requests=3, window_seconds=900
+    )
 
 
-def store_verification_otp(
+def _check_otp_cooldown(sent_at: Optional[datetime]) -> None:
+    if not sent_at:
+        return
+    if sent_at.tzinfo is None:
+        sent_at = sent_at.replace(tzinfo=timezone.utc)
+    elapsed = (datetime.now(timezone.utc) - sent_at).total_seconds()
+    cooldown = get_settings().OTP_COOLDOWN_SECONDS
+    if elapsed < cooldown:
+        remaining = int(cooldown - elapsed) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Please wait before requesting another code. Try again in {remaining} seconds.",
+            headers={"Retry-After": str(remaining)},
+        )
+
+
+async def _issue_email_otp(
+    db: AsyncSession,
+    email: str,
+    purpose: str,
+    display_name: Optional[str] = None,
+) -> None:
+    settings = get_settings()
+    norm_email = email.strip().lower()
+    previous = (
+        await db.execute(
+            select(EmailOTP)
+            .where(EmailOTP.email == norm_email, EmailOTP.purpose == purpose)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    _check_otp_cooldown(previous.last_sent_at if previous else None)
+
+    otp = generate_recovery_otp()
+    sender = {
+        "registration": send_registration_otp_email,
+        "password_reset": send_password_reset_otp_email,
+    }.get(purpose)
+    if not sender:
+        raise ValueError(f"Unsupported OTP purpose: {purpose}")
+    otp_hash = hash_email_otp(norm_email, otp, purpose)
+    try:
+        await sender(norm_email, otp, display_name)
+    except EmailDeliveryError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to send the verification email. Please try again later.",
+        ) from exc
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if previous:
+        previous.otp_hash = otp_hash
+        previous.expires_at = now + timedelta(minutes=settings.OTP_EXPIRE_MINUTES)
+        previous.attempts = 0
+        previous.last_sent_at = now
+        previous.verified = False
+    else:
+        db.add(
+            EmailOTP(
+                email=norm_email,
+                purpose=purpose,
+                otp_hash=otp_hash,
+                expires_at=now + timedelta(minutes=settings.OTP_EXPIRE_MINUTES),
+                attempts=0,
+                last_sent_at=now,
+                verified=False,
+            )
+        )
+    await db.commit()
+
+
+async def _validate_email_otp(
+    db: AsyncSession,
     email: str,
     otp: str,
-    purpose: str = "signup",
-    expire_minutes: int = 5,
-    max_attempts: int = 5,
-) -> None:
-    """Stores SHA-256 hashed OTP in memory with 5-minute expiry and attempt limit."""
-    now = time.time()
+    purpose: str,
+) -> tuple[Optional[EmailOTP], Optional[str]]:
     norm_email = email.strip().lower()
-    key = f"{purpose}:{norm_email}"
+    record = (
+        await db.execute(
+            select(EmailOTP)
+            .where(EmailOTP.email == norm_email, EmailOTP.purpose == purpose)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if not record:
+        return None, "No active verification code found. Please request a new code."
+    if is_expired(record.expires_at):
+        return None, "Verification code has expired. Please request a new code."
+    if record.verified:
+        return None, "This verification code has already been used."
 
-    # Purge stale expired OTPs to prevent memory leaks
-    if len(_active_otps) > 100:
-        stale = [k for k, v in _active_otps.items() if v.expires_at < now]
-        for k in stale:
-            _active_otps.pop(k, None)
+    maximum = get_settings().MAX_OTP_ATTEMPTS
+    if record.attempts >= maximum:
+        return None, f"Maximum verification attempts ({maximum}) exceeded. Please request a new code."
+    expected_hash = hash_email_otp(norm_email, otp, purpose)
+    if len(otp) != 6 or not otp.isdigit() or not hmac.compare_digest(record.otp_hash, expected_hash):
+        record.attempts += 1
+        await db.commit()
+        remaining = maximum - record.attempts
+        if remaining <= 0:
+            return None, f"Maximum verification attempts ({maximum}) exceeded. Please request a new code."
+        return None, f"Invalid verification code. {remaining} attempt(s) remaining."
+    return record, None
 
-    hashed = hash_token(otp.strip())
-    expires = now + (expire_minutes * 60)
-    _active_otps[key] = OtpEntry(
-        token_hash=hashed,
-        expires_at=expires,
-        attempts=0,
-        max_attempts=max_attempts,
-        purpose=purpose,
+
+def _limit_otp_verification(ip_address: str, email: str, purpose: str) -> None:
+    norm_email = email.strip().lower()
+    limiter.check_rate_limit(
+        f"otp_verify:ip:{purpose}:{ip_address}", max_requests=10, window_seconds=300
     )
-    # Also maintain compatibility mapping
-    _registration_otps[norm_email] = (hashed, expires)
+    limiter.check_rate_limit(
+        f"otp_verify:email:{purpose}:{norm_email}", max_requests=10, window_seconds=300
+    )
 
 
-def verify_otp_code(email: str, otp: str, purpose: str = "signup") -> Tuple[bool, str]:
-    """
-    Verifies a 6-digit OTP code against its SHA-256 hash.
-    Enforces 5-minute expiry and maximum 5 incorrect attempts.
-    Deletes the OTP immediately upon successful verification to prevent reuse.
-    """
-    now = time.time()
-    norm_email = email.strip().lower()
-    key = f"{purpose}:{norm_email}"
-
-    entry = _active_otps.get(key)
-    # Fallback to legacy dictionary if not in _active_otps
-    if not entry:
-        stored = _registration_otps.get(norm_email)
-        if not stored:
-            return False, "No verification code found. Please request a new code."
-        exp_hash, exp_time = stored
-        if now > exp_time:
-            _registration_otps.pop(norm_email, None)
-            return False, "Verification code has expired. Please request a new code."
-        if exp_hash == hash_token(otp.strip()):
-            _registration_otps.pop(norm_email, None)
-            return True, "Verification successful."
-        return False, "Invalid verification code."
-
-    if now > entry.expires_at:
-        _active_otps.pop(key, None)
-        _registration_otps.pop(norm_email, None)
-        return False, "Verification code has expired. Please request a new code."
-
-    if entry.attempts >= entry.max_attempts:
-        _active_otps.pop(key, None)
-        _registration_otps.pop(norm_email, None)
-        return False, "Maximum verification attempts (5) exceeded. Please request a new code."
-
-    if entry.token_hash == hash_token(otp.strip()):
-        # Correct OTP! Prevent OTP reuse
-        _active_otps.pop(key, None)
-        _registration_otps.pop(norm_email, None)
-        return True, "Verification successful."
-
-    entry.attempts += 1
-    remaining = entry.max_attempts - entry.attempts
-    if remaining <= 0:
-        _active_otps.pop(key, None)
-        _registration_otps.pop(norm_email, None)
-        return False, "Maximum verification attempts exceeded. Please request a new code."
-
-    return False, f"Invalid verification code. {remaining} attempt(s) remaining."
+def _create_password_reset_grant(record: EmailOTP) -> str:
+    settings = get_settings()
+    expires = int(record.expires_at.replace(tzinfo=timezone.utc).timestamp())
+    payload = f"{record.id}:{expires}".encode("utf-8")
+    signature = hmac.new(settings.SECRET_KEY.encode("utf-8"), payload, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(payload + b"." + signature).decode("ascii").rstrip("=")
 
 
-def store_registration_otp(email: str, otp: str, expire_minutes: int = 5) -> None:
-    store_verification_otp(email, otp, purpose="signup", expire_minutes=expire_minutes)
-
-
-def verify_registration_otp_code(email: str, otp: str) -> bool:
-    ok, _ = verify_otp_code(email, otp, purpose="signup")
-    return ok
+def _read_password_reset_grant(token: str) -> tuple[str, int]:
+    settings = get_settings()
+    try:
+        encoded = token.encode("ascii")
+        decoded = base64.urlsafe_b64decode(encoded + b"=" * (-len(encoded) % 4))
+        if len(decoded) <= 33 or decoded[-33:-32] != b".":
+            raise ValueError("Malformed grant.")
+        payload, signature = decoded[:-33], decoded[-32:]
+        expected = hmac.new(settings.SECRET_KEY.encode("utf-8"), payload, hashlib.sha256).digest()
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError("Invalid grant signature.")
+        record_id, expires = payload.decode("utf-8").split(":", 1)
+        return record_id, int(expires)
+    except (ValueError, UnicodeError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid or expired recovery code.") from exc
 
 
 async def register_user(
@@ -275,20 +331,24 @@ async def register_user(
     data,
     ip_address: str = "unknown",
     response: Optional[Response] = None,
-) -> TokenResponse:
+) -> dict:
     email = data.email.strip().lower()
-    limiter.check_rate_limit(f"reg:{ip_address}", max_requests=10, window_seconds=3600)
+    if getattr(data, "agree_terms", True) is False:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You must accept the Terms and Conditions and acknowledge the Privacy Policy to create an account.",
+        )
+    validate_dob_and_guardian(data.date_of_birth, data.guardian_name, data.guardian_relationship, data.guardian_phone)
+    _limit_otp_send(ip_address, email, "registration")
 
     existing = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
     if existing:
         if getattr(existing, "is_verified", True):
             log_security_event("AUTH_REGISTER_FAIL", "register", "duplicate_email", email=email, ip_address=ip_address)
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered. Please sign in.")
-        # Registration is immediately activated; preserve compatibility with legacy unverified accounts.
         user = existing
         user.password_hash = hash_password(data.password)
         user.display_name = data.display_name.strip()
-        user.is_verified = True
         if data.date_of_birth:
             user.date_of_birth = data.date_of_birth
         user.guardian_name = data.guardian_name
@@ -296,14 +356,6 @@ async def register_user(
         user.guardian_phone = data.guardian_phone
         user.guardian_email = str(data.guardian_email) if data.guardian_email else None
     else:
-        if getattr(data, "agree_terms", True) is False:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="You must accept the Terms and Conditions and acknowledge the Privacy Policy to create an account.",
-            )
-
-        validate_dob_and_guardian(data.date_of_birth, data.guardian_name, data.guardian_relationship, data.guardian_phone)
-
         user = User(
             email=email,
             password_hash=hash_password(data.password),
@@ -313,7 +365,7 @@ async def register_user(
             guardian_relationship=data.guardian_relationship,
             guardian_phone=data.guardian_phone,
             guardian_email=str(data.guardian_email) if data.guardian_email else None,
-            is_verified=True,
+            is_verified=False,
         )
         db.add(user)
         await db.flush()
@@ -338,8 +390,15 @@ async def register_user(
             )
             db.add(guardian_consent)
 
+    await db.commit()
+    await db.refresh(user)
+    await _issue_email_otp(db, email, "registration", user.display_name)
     log_security_event("AUTH_REGISTER_SUCCESS", "register", "created", user_id=user.id, email=email, ip_address=ip_address)
-    return await issue_tokens(db, user, response=response)
+    return {
+        "message": "A verification code has been sent to your email address.",
+        "email": email,
+        "verification_required": True,
+    }
 
 
 async def login_user(
@@ -377,41 +436,35 @@ async def login_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if not user.is_active:
-        log_security_event("AUTH_LOGIN_DEACTIVATED", "login", "disabled_account", user_id=user.id, email=norm_email)
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled.")
-
     # Requirement 4.3: If email is not verified, require OTP verification
     email_verification_enforced = settings.is_production or settings.REQUIRE_EMAIL_VERIFICATION
     if email_verification_enforced and not getattr(user, "is_verified", True):
         if otp:
-            ok, reason = verify_otp_code(norm_email, otp, purpose="signup")
-            if not ok:
+            _limit_otp_verification(ip_address, norm_email, "registration")
+            record, reason = await _validate_email_otp(db, norm_email, otp, "registration")
+            if not record:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reason)
             user.is_verified = True
+            await db.delete(record)
             await db.commit()
             await db.refresh(user)
             log_security_event("AUTH_LOGIN_VERIFIED", "login_verify", "verified_during_login", user_id=user.id, email=norm_email)
         else:
             try:
-                limiter.check_resend_cooldown(f"reg:{norm_email}", cooldown_seconds=settings.OTP_COOLDOWN_SECONDS)
-                reg_otp = generate_recovery_otp()
-                store_verification_otp(
-                    norm_email,
-                    reg_otp,
-                    purpose="signup",
-                    expire_minutes=settings.OTP_EXPIRE_MINUTES,
-                    max_attempts=settings.MAX_OTP_ATTEMPTS,
-                )
-                # Must directly await email transmission because HTTPException prevents background_tasks execution
-                await send_registration_otp_email(user.email, reg_otp, user.display_name)
-            except HTTPException:
-                pass  # Cooldown active; previous unexpired OTP remains valid
+                _limit_otp_send(ip_address, norm_email, "registration")
+                await _issue_email_otp(db, norm_email, "registration", user.display_name)
+            except HTTPException as exc:
+                if exc.status_code != status.HTTP_429_TOO_MANY_REQUESTS:
+                    raise
 
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Email verification required. A 6-digit verification code has been sent to your email.",
+                detail="Email verification required. A 6-digit verification code is being sent or is already available in your email.",
             )
+
+    if not user.is_active:
+        log_security_event("AUTH_LOGIN_DEACTIVATED", "login", "disabled_account", user_id=user.id, email=norm_email)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled.")
 
     # Administrator MFA Enforcement & User MFA Check
     # If the user has TOTP enabled and configured, require a valid 6-digit code
@@ -481,6 +534,8 @@ async def refresh_session(
     user = (await db.execute(select(User).where(User.id == rt.user_id))).scalar_one_or_none()
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account is inactive.")
+    if (get_settings().is_production or get_settings().REQUIRE_EMAIL_VERIFICATION) and not user.is_verified:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Email verification is required.")
 
     await db.commit()
 
@@ -515,15 +570,10 @@ async def create_password_reset(
     db: AsyncSession,
     email: str,
     ip_address: str = "unknown",
-    background_tasks: Optional[BackgroundTasks] = None,
 ) -> dict:
-    settings = get_settings()
     norm_email = email.strip().lower()
-
-    # Rate limit and resend cooldown to prevent spamming
     limiter.check_rate_limit(f"pwreset:ip:{ip_address}", max_requests=5, window_seconds=900)
     limiter.check_rate_limit(f"pwreset:email:{norm_email}", max_requests=3, window_seconds=900)
-    limiter.check_resend_cooldown(f"pwreset:{norm_email}", cooldown_seconds=settings.OTP_COOLDOWN_SECONDS)
 
     user = (await db.execute(select(User).where(User.email == norm_email))).scalar_one_or_none()
 
@@ -533,46 +583,73 @@ async def create_password_reset(
         "(Please check your Spam / Junk folder if not seen in Inbox)."
     )
 
-    if user and user.is_active:
-        raw_token = generate_recovery_otp()
-        expires = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=settings.OTP_EXPIRE_MINUTES)
-        # Store only cryptographic SHA-256 hash
-        db.add(PasswordResetToken(user_id=user.id, token_hash=hash_token(raw_token), expires_at=expires))
-        await db.commit()
+    if user and user.is_active and user.is_verified:
+        try:
+            await _issue_email_otp(db, norm_email, "password_reset", user.display_name)
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_429_TOO_MANY_REQUESTS:
+                raise
+            return {"message": generic_msg}
         log_security_event("AUTH_RESET_REQUESTED", "forgot_password", "token_created", user_id=user.id, ip_address=ip_address)
-        logger.info("Generated recovery OTP token for %s", user.email)
-
-        # Dispatch real password reset email via SMTP
-        if background_tasks:
-            background_tasks.add_task(send_password_reset_otp_email, user.email, raw_token, user.display_name)
-        else:
-            await send_password_reset_otp_email(user.email, raw_token, user.display_name)
 
     return {"message": generic_msg}
 
 
+async def verify_password_reset_otp(
+    db: AsyncSession,
+    email: str,
+    otp: str,
+    ip_address: str = "unknown",
+) -> dict:
+    norm_email = email.strip().lower()
+    _limit_otp_verification(ip_address, norm_email, "password_reset")
+    record, reason = await _validate_email_otp(db, norm_email, otp, "password_reset")
+    if not record:
+        log_security_event("AUTH_RESET_OTP_FAIL", "verify_reset_otp", "invalid_or_expired", ip_address=ip_address)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reason)
+
+    user = (await db.execute(select(User).where(User.email == norm_email))).scalar_one_or_none()
+    if not user or not user.is_active or not user.is_verified:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired recovery code.")
+
+    record.verified = True
+    await db.commit()
+    return {
+        "message": "Recovery code verified. You can now set a new password.",
+        "reset_token": _create_password_reset_grant(record),
+    }
+
+
 async def complete_password_reset(db: AsyncSession, token: str, new_password: str, ip_address: str = "unknown") -> dict:
     limiter.check_rate_limit(f"pwreset_try:ip:{ip_address}", max_requests=10, window_seconds=300)
-
-    thash = hash_token(token.strip())
-    prt = (
-        await db.execute(select(PasswordResetToken).where(PasswordResetToken.token_hash == thash))
+    record_id, grant_expiry = _read_password_reset_grant(token.strip())
+    record = (
+        await db.execute(
+            select(EmailOTP)
+            .where(
+                EmailOTP.id == record_id,
+                EmailOTP.purpose == "password_reset",
+                EmailOTP.verified.is_(True),
+            )
+            .with_for_update()
+        )
     ).scalar_one_or_none()
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-
-    if not prt or prt.used_at is not None or is_expired(prt.expires_at):
+    if (
+        not record
+        or is_expired(record.expires_at)
+        or int(record.expires_at.replace(tzinfo=timezone.utc).timestamp()) != grant_expiry
+    ):
         log_security_event("AUTH_RESET_FAIL", "reset_password", "invalid_or_expired_token", ip_address=ip_address)
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired recovery token.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired recovery code.")
 
-    user = (await db.execute(select(User).where(User.id == prt.user_id))).scalar_one_or_none()
+    user = (await db.execute(select(User).where(User.email == record.email))).scalar_one_or_none()
     if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired recovery code.")
 
     user.password_hash = hash_password(new_password)
-    prt.used_at = now  # Single-use enforcement
-
-    # Revoke all existing user sessions upon password reset (Requirement 12)
     await revoke_user_sessions(db, user.id)
+    await db.delete(record)
     await db.commit()
 
     log_security_event("AUTH_RESET_SUCCESS", "reset_password", "completed", user_id=user.id, ip_address=ip_address)
@@ -585,11 +662,11 @@ async def initiate_email_change(
     current_password: str,
     new_email: str,
     ip_address: str = "unknown",
-    background_tasks: Optional[BackgroundTasks] = None,
 ) -> dict:
-    """Enforces re-authentication before email change, validates uniqueness, and sends OTP via SMTP."""
+    """Enforces re-authentication before email change and sends a Brevo verification code."""
     settings = get_settings()
-    limiter.check_rate_limit(f"emailchange:{user.id}", max_requests=3, window_seconds=1800)
+    limiter.check_rate_limit(f"emailchange:ip:{ip_address}", max_requests=5, window_seconds=1800)
+    limiter.check_rate_limit(f"emailchange:user:{user.id}", max_requests=3, window_seconds=1800)
 
     if not verify_password(current_password, user.password_hash):
         log_security_event("AUTH_EMAIL_CHANGE_FAIL", "email_change", "bad_password", user_id=user.id, ip_address=ip_address)
@@ -600,17 +677,41 @@ async def initiate_email_change(
     if existing:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="New email address is already registered.")
 
-    limiter.check_resend_cooldown(f"emailchange:{user.id}", cooldown_seconds=settings.OTP_COOLDOWN_SECONDS)
-
     raw_token = generate_recovery_otp()
-    expires = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=settings.OTP_EXPIRE_MINUTES)
-    db.add(EmailChangeRequest(user_id=user.id, new_email=clean_new, token_hash=hash_token(raw_token), expires_at=expires))
-    await db.commit()
-
-    if background_tasks:
-        background_tasks.add_task(send_email_change_otp_email, clean_new, raw_token, user.display_name)
-    else:
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    previous = (
+        await db.execute(
+            select(EmailChangeRequest)
+            .where(EmailChangeRequest.user_id == user.id, EmailChangeRequest.used_at.is_(None))
+            .order_by(EmailChangeRequest.created_at.desc())
+            .limit(1)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    _check_otp_cooldown(previous.created_at if previous else None)
+    _limit_otp_send(ip_address, clean_new, "email_change")
+    otp_hash = hash_email_otp(clean_new, raw_token, "email_change")
+    try:
         await send_email_change_otp_email(clean_new, raw_token, user.display_name)
+    except EmailDeliveryError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to send the verification email. Please try again later.",
+        ) from exc
+
+    if previous:
+        await db.delete(previous)
+    db.add(
+        EmailChangeRequest(
+            user_id=user.id,
+            new_email=clean_new,
+            token_hash=otp_hash,
+            expires_at=now + timedelta(minutes=settings.OTP_EXPIRE_MINUTES),
+            attempts=0,
+            created_at=now,
+        )
+    )
+    await db.commit()
 
     log_security_event("AUTH_EMAIL_CHANGE_INIT", "email_change", "initiated", user_id=user.id, details={"new_email": clean_new})
     return {"message": "Verification token sent to new email address."}
@@ -624,18 +725,19 @@ async def verify_registration_account(
     response: Optional[Response] = None,
 ) -> dict:
     """Verifies registration OTP for user account activation, marks verified, issues session tokens."""
-    limiter.check_rate_limit(f"reg_verify:{ip_address}", max_requests=10, window_seconds=300)
     norm_email = email.strip().lower()
+    _limit_otp_verification(ip_address, norm_email, "registration")
     user = (await db.execute(select(User).where(User.email == norm_email))).scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User account not found.")
 
-    ok, reason = verify_otp_code(norm_email, otp, purpose="signup")
-    if not ok:
+    record, reason = await _validate_email_otp(db, norm_email, otp, "registration")
+    if not record:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid or expired verification OTP. {reason}")
 
     user.is_verified = True
     user.is_active = True
+    await db.delete(record)
     await db.commit()
     await db.refresh(user)
 
@@ -656,41 +758,62 @@ async def resend_registration_otp(
     ip_address: str = "unknown",
 ) -> dict:
     """Resends registration verification OTP subject to 60-second cooldown and rate limits."""
-    settings = get_settings()
     norm_email = email.strip().lower()
-    limiter.check_rate_limit(f"reg_resend_ip:{ip_address}", max_requests=5, window_seconds=900)
-    limiter.check_rate_limit(f"reg_resend_email:{norm_email}", max_requests=3, window_seconds=900)
-    limiter.check_resend_cooldown(f"reg:{norm_email}", cooldown_seconds=settings.OTP_COOLDOWN_SECONDS)
-
+    _limit_otp_send(ip_address, norm_email, "registration")
     user = (await db.execute(select(User).where(User.email == norm_email))).scalar_one_or_none()
-    if not user:
+    if not user or user.is_verified:
         return {"message": "If an account matches this email, a fresh verification OTP has been sent."}
 
-    reg_otp = generate_recovery_otp()
-    if not await send_registration_otp_email(user.email, reg_otp, user.display_name):
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Unable to send the verification email. Please try again later.",
-        )
-    store_verification_otp(
-        norm_email,
-        reg_otp,
-        purpose="signup",
-        expire_minutes=settings.OTP_EXPIRE_MINUTES,
-        max_attempts=settings.MAX_OTP_ATTEMPTS,
-    )
+    try:
+        await _issue_email_otp(db, norm_email, "registration", user.display_name)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+            return {"message": "If an account matches this email, a fresh verification OTP has been sent."}
+        raise
 
     log_security_event("AUTH_REG_OTP_RESENT", "register_resend", "dispatched", user_id=user.id, email=norm_email, ip_address=ip_address)
     return {"message": "If an account matches this email, a fresh verification OTP has been sent."}
 
 
-async def confirm_email_change(db: AsyncSession, token: str, ip_address: str = "unknown") -> dict:
-    thash = hash_token(token.strip())
-    req = (await db.execute(select(EmailChangeRequest).where(EmailChangeRequest.token_hash == thash))).scalar_one_or_none()
+async def confirm_email_change(
+    db: AsyncSession,
+    email: str,
+    token: str,
+    ip_address: str = "unknown",
+) -> dict:
+    norm_email = email.strip().lower()
+    _limit_otp_verification(ip_address, norm_email, "email_change")
+    req = (
+        await db.execute(
+            select(EmailChangeRequest)
+            .where(EmailChangeRequest.new_email == norm_email, EmailChangeRequest.used_at.is_(None))
+            .order_by(EmailChangeRequest.created_at.desc())
+            .limit(1)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-
-    if not req or req.used_at is not None or is_expired(req.expires_at):
+    if not req or is_expired(req.expires_at):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired verification token.")
+    if req.attempts >= get_settings().MAX_OTP_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Maximum verification attempts (5) exceeded. Request a new code.",
+        )
+    expected_hash = hash_email_otp(norm_email, token.strip(), "email_change")
+    if len(token) != 6 or not token.isdigit() or not hmac.compare_digest(req.token_hash, expected_hash):
+        req.attempts += 1
+        await db.commit()
+        remaining = get_settings().MAX_OTP_ATTEMPTS - req.attempts
+        if remaining <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Maximum verification attempts (5) exceeded. Request a new code.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid verification code. {remaining} attempt(s) remaining.",
+        )
 
     user = (await db.execute(select(User).where(User.id == req.user_id))).scalar_one_or_none()
     if not user:

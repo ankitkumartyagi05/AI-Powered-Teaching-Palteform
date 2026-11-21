@@ -11,9 +11,11 @@ TEST_DB = BACKEND_DIR / "test_dpdp.db"
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_DB.as_posix()}"
 os.environ["APP_ENV"] = "development"
 os.environ["SECRET_KEY"] = "super-secret-cryptographic-key-for-test-suite-32chars"
+os.environ["OTP_HASH_SECRET"] = "separate-otp-hmac-secret-for-test-suite-32chars"
 
 from app.main import app
 from app.core.rate_limit import limiter
+from auth_helpers import register_verified
 
 
 @pytest.fixture(scope="module")
@@ -52,17 +54,14 @@ def test_statutory_policy_info(client: TestClient):
 def test_dpdp_consent_lifecycle(client: TestClient):
     """Verify granular consent recording, retrieval, and withdrawal under DPDP Act."""
     # Register adult user
-    reg = client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "dpdp_learner@example.com",
-            "password": "ValidPassword123!",
-            "display_name": "DPDP Student",
-            "date_of_birth": "2000-01-15",
-            "agree_terms": True,
-        },
+    reg = register_verified(
+        client,
+        "dpdp_learner@example.com",
+        password="ValidPassword123!",
+        display_name="DPDP Student",
+        date_of_birth="2000-01-15",
+        agree_terms=True,
     )
-    assert reg.status_code == 201
     token = reg.json()["access_token"]
     auth_headers = {"Authorization": f"Bearer {token}"}
 
@@ -95,21 +94,18 @@ def test_dpdp_consent_lifecycle(client: TestClient):
 def test_minor_parental_guardian_consent_recording(client: TestClient):
     """Verify verifiable parental/guardian consent is captured for learners under 18."""
     minor_email = "minor_student@example.com"
-    reg = client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": minor_email,
-            "password": "ValidPassword123!",
-            "display_name": "Young Learner",
-            "date_of_birth": "2010-06-20",  # Age ~16
-            "guardian_name": "Priya Sharma",
-            "guardian_relationship": "Mother",
-            "guardian_phone": "+91 98765 43210",
-            "guardian_email": "priya.sharma@example.com",
-            "agree_terms": True,
-        },
+    reg = register_verified(
+        client,
+        minor_email,
+        password="ValidPassword123!",
+        display_name="Young Learner",
+        date_of_birth="2010-06-20",
+        guardian_name="Priya Sharma",
+        guardian_relationship="Mother",
+        guardian_phone="+91 98765 43210",
+        guardian_email="priya.sharma@example.com",
+        agree_terms=True,
     )
-    assert reg.status_code == 201
     token = reg.json()["access_token"]
     auth_headers = {"Authorization": f"Bearer {token}"}
 
@@ -125,13 +121,11 @@ def test_minor_parental_guardian_consent_recording(client: TestClient):
 def test_dpdp_right_to_access_data_export(client: TestClient):
     """Verify Section 11 Right of Access data export archive."""
     email = "export_target@example.com"
-    reg = client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": email,
-            "password": "ValidPassword123!",
-            "display_name": "Export User",
-        },
+    reg = register_verified(
+        client,
+        email,
+        password="ValidPassword123!",
+        display_name="Export User",
     )
     token = reg.json()["access_token"]
     auth_headers = {"Authorization": f"Bearer {token}"}

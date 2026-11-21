@@ -15,9 +15,11 @@ TEST_DB = BACKEND_DIR / "test_stage2_security.db"
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_DB.as_posix()}"
 os.environ["APP_ENV"] = "development"
 os.environ["SECRET_KEY"] = "stage2-super-secret-key-32chars-minimum-entropy"
+os.environ["OTP_HASH_SECRET"] = "separate-otp-hmac-secret-for-test-suite-32chars"
 
 from app.main import app
 from app.core.rate_limit import limiter
+from auth_helpers import register_verified
 
 
 @pytest.fixture(scope="module")
@@ -58,15 +60,12 @@ def test_sql_injection_resistance(client: TestClient):
 
 def test_xss_protection_and_sanitization(client: TestClient):
     """Verifies that stored and reflected fields strip/escape HTML/JavaScript injection."""
-    reg = client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "xss_test@example.com",
-            "password": "StrongPassword123!",
-            "display_name": "<script>alert('XSS')</script> Learner",
-        },
+    reg = register_verified(
+        client,
+        "xss_test@example.com",
+        password="StrongPassword123!",
+        display_name="<script>alert('XSS')</script> Learner",
     )
-    assert reg.status_code == 201
     token = reg.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
@@ -78,13 +77,11 @@ def test_xss_protection_and_sanitization(client: TestClient):
 
 def test_file_upload_security_magic_bytes_and_path_traversal(client: TestClient):
     """Verifies magic byte validation, file extension filtering, and path traversal rejection."""
-    reg = client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "upload_sec@example.com",
-            "password": "StrongPassword123!",
-            "display_name": "Upload Sec",
-        },
+    reg = register_verified(
+        client,
+        "upload_sec@example.com",
+        password="StrongPassword123!",
+        display_name="Upload Sec",
     )
     token = reg.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
@@ -128,13 +125,11 @@ def test_concurrent_refresh_rotation_race_integrity(client: TestClient):
     Simulates race conditions where two threads attempt to rotate the same refresh token concurrently.
     One must succeed; the other must either detect already-rotated/revoked or fail gracefully.
     """
-    reg = client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "race_user@example.com",
-            "password": "StrongPassword123!",
-            "display_name": "Race User",
-        },
+    reg = register_verified(
+        client,
+        "race_user@example.com",
+        password="StrongPassword123!",
+        display_name="Race User",
     )
     refresh_token = reg.json()["refresh_token"]
 
@@ -159,13 +154,11 @@ def test_concurrent_refresh_rotation_race_integrity(client: TestClient):
 def test_load_testing_and_rate_limit_bypass_detection(client: TestClient):
     """Simulates high-velocity traffic to verify that brute-force / API flooding is throttled."""
     # Register test user
-    client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "flood_test@example.com",
-            "password": "StrongPassword123!",
-            "display_name": "Flood User",
-        },
+    register_verified(
+        client,
+        "flood_test@example.com",
+        password="StrongPassword123!",
+        display_name="Flood User",
     )
 
     # Trigger rate limit on login attempts

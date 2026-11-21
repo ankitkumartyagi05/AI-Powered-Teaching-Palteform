@@ -8,8 +8,10 @@ import {
   getCaptcha,
   login,
   register,
+  verifyRegistration,
   resendRegistrationOtp,
   forgotPassword,
+  verifyPasswordResetOtp,
   resetPassword,
 } from "../api/auth.js";
 import { resolveFrontendUrl } from "../utils/paths.js";
@@ -29,18 +31,38 @@ function showAlert(msg, type = "danger") {
 
 function startCooldownTimer(buttonEl, label = "Resend Code", seconds = 60) {
   if (!buttonEl) return;
+  clearInterval(buttonEl.cooldownInterval);
   buttonEl.disabled = true;
   let remaining = seconds;
   buttonEl.textContent = `Resend in ${remaining}s`;
-  const interval = setInterval(() => {
+  buttonEl.cooldownInterval = setInterval(() => {
     remaining -= 1;
     if (remaining <= 0) {
-      clearInterval(interval);
+      clearInterval(buttonEl.cooldownInterval);
       buttonEl.disabled = false;
       buttonEl.textContent = label;
     } else {
       buttonEl.textContent = `Resend in ${remaining}s`;
     }
+  }, 1000);
+}
+
+function startOtpExpirationTimer(element, seconds = 300) {
+  if (!element) return;
+  clearInterval(element.expirationInterval);
+  let remaining = seconds;
+  const render = () => {
+    const minutes = Math.floor(remaining / 60);
+    const secondsPart = String(remaining % 60).padStart(2, "0");
+    element.textContent = remaining > 0
+      ? `Code expires in ${minutes}:${secondsPart}.`
+      : "Code expired. Request a new code.";
+  };
+  render();
+  element.expirationInterval = setInterval(() => {
+    remaining -= 1;
+    render();
+    if (remaining <= 0) clearInterval(element.expirationInterval);
   }, 1000);
 }
 
@@ -90,6 +112,7 @@ if (loginForm) {
         await resendRegistrationOtp(email);
         showAlert("A fresh 6-digit verification code has been dispatched to your email.", "info");
         startCooldownTimer(loginResendBtn, "Resend Code", 60);
+        startOtpExpirationTimer(document.getElementById("login-otp-expiration"));
       } catch (err) {
         showAlert(err.message || "Could not resend verification code.");
       }
@@ -144,6 +167,7 @@ if (loginForm) {
           otpGroup.classList.remove("hidden");
           otpInput?.focus();
           btn.textContent = "Verify & Sign In →";
+          startOtpExpirationTimer(document.getElementById("login-otp-expiration"));
           if (loginResendBtn) {
             startCooldownTimer(loginResendBtn, "Resend Code", 60);
           }
@@ -188,6 +212,11 @@ async function loadRegisterCaptcha() {
 if (registerForm) {
   redirectIfAuthenticated();
   loadRegisterCaptcha();
+
+  const otpPanel = document.getElementById("reg-otp-panel");
+  const otpForm = document.getElementById("reg-otp-form");
+  const resendBtn = document.getElementById("reg-resend-otp-btn");
+  let registrationEmail = "";
 
   const regCaptchaRefresh = document.getElementById("reg-captcha-refresh-btn");
   regCaptchaRefresh?.addEventListener("click", () => {
@@ -257,46 +286,122 @@ if (registerForm) {
       }
 
       const res = await register(payload);
-
-      if (res?.user?.is_verified) {
-        showToast("Welcome to PathZeo Learning!");
-        window.location.href = resolveFrontendUrl("pages/dashboard.html");
-        return;
-      }
-
-      showToast("Account created successfully! Welcome to PathZeo Learning.");
-      window.location.href = resolveFrontendUrl("pages/dashboard.html");
+      registrationEmail = res.email || email.toLowerCase();
+      document.getElementById("reg-otp-email").textContent = registrationEmail;
+      registerForm.classList.add("hidden");
+      otpPanel?.classList.remove("hidden");
+      document.getElementById("reg-otp")?.focus();
+      showAlert(res.message || "Enter the verification code sent to your email.", "success");
+      startOtpExpirationTimer(document.getElementById("reg-otp-expiration"));
+      startCooldownTimer(resendBtn, "Resend Code", 60);
     } catch (err) {
       loadRegisterCaptcha();
       showAlert(err.message || "Could not create account.");
       btn.disabled = false;
     }
   });
+
+  otpForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("reg-verify-btn");
+    btn.disabled = true;
+    btn.textContent = "Verifying...";
+    try {
+      const result = await verifyRegistration({
+        email: registrationEmail,
+        otp: document.getElementById("reg-otp").value.trim(),
+      });
+      showToast("Email verified. Your account is ready.");
+      const target = result?.user?.role === "admin" ? "pages/admin.html" : "pages/dashboard.html";
+      window.location.href = resolveFrontendUrl(target);
+    } catch (err) {
+      showAlert(err.message || "Invalid or expired verification code.");
+      btn.disabled = false;
+      btn.textContent = "Verify Email";
+    }
+  });
+
+  resendBtn?.addEventListener("click", async () => {
+    resendBtn.disabled = true;
+    try {
+      await resendRegistrationOtp(registrationEmail);
+      showAlert("A new verification code has been sent.", "info");
+      startCooldownTimer(resendBtn, "Resend Code", 60);
+      startOtpExpirationTimer(document.getElementById("reg-otp-expiration"));
+    } catch (err) {
+      showAlert(err.message || "Could not resend verification code.");
+      resendBtn.disabled = false;
+    }
+  });
 }
 
 // Forgot & Reset Password page
 const forgotForm = document.getElementById("forgot-form");
+const resetVerifyForm = document.getElementById("reset-verify-form");
 const resetForm = document.getElementById("reset-form");
 if (forgotForm || resetForm) {
-  const urlToken = new URLSearchParams(window.location.search).get("token");
-  if (urlToken && document.getElementById("reset-token")) {
-    document.getElementById("reset-token").value = urlToken;
-  }
+  let resetEmail = "";
+  let resetGrant = "";
+  const resetResendBtn = document.getElementById("reset-resend-otp-btn");
 
   forgotForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = document.getElementById("forgot-submit-btn");
     btn.disabled = true;
+    btn.textContent = "Sending...";
     try {
-      const res = await forgotPassword(document.getElementById("forgot-email").value.trim());
+      resetEmail = document.getElementById("forgot-email").value.trim().toLowerCase();
+      const res = await forgotPassword(resetEmail);
+      resetVerifyForm?.classList.remove("hidden");
+      resetForm?.classList.add("hidden");
+      resetGrant = "";
       showAlert(
         res?.message || "If an active account matches this email, secure recovery instructions have been sent. Please check your Inbox and Spam / Junk folder.",
         "success"
       );
+      startOtpExpirationTimer(document.getElementById("reset-otp-expiration"));
+      startCooldownTimer(resetResendBtn, "Resend Code", 60);
     } catch (err) {
-      showAlert(err.message || "Unable to request recovery token.");
+      showAlert(err.message || "Unable to request a recovery code.");
     } finally {
       btn.disabled = false;
+      btn.textContent = "Send Recovery Code";
+    }
+  });
+
+  resetResendBtn?.addEventListener("click", async () => {
+    resetResendBtn.disabled = true;
+    try {
+      await forgotPassword(resetEmail);
+      showAlert("If an active account matches this email, a new recovery code has been sent.", "success");
+      startOtpExpirationTimer(document.getElementById("reset-otp-expiration"));
+      startCooldownTimer(resetResendBtn, "Resend Code", 60);
+    } catch (err) {
+      showAlert(err.message || "Could not resend recovery code.");
+      resetResendBtn.disabled = false;
+    }
+  });
+
+  resetVerifyForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("verify-reset-otp-btn");
+    btn.disabled = true;
+    btn.textContent = "Verifying...";
+    try {
+      const result = await verifyPasswordResetOtp({
+        email: resetEmail,
+        otp: document.getElementById("reset-otp").value.trim(),
+      });
+      resetGrant = result.reset_token;
+      document.getElementById("reset-token").value = resetGrant;
+      resetVerifyForm.classList.add("hidden");
+      resetForm?.classList.remove("hidden");
+      document.getElementById("reset-password")?.focus();
+      showAlert(result.message || "Recovery code verified. Choose a new password.", "success");
+    } catch (err) {
+      showAlert(err.message || "Invalid or expired recovery code.");
+      btn.disabled = false;
+      btn.textContent = "Verify Code";
     }
   });
 
@@ -304,9 +409,10 @@ if (forgotForm || resetForm) {
     e.preventDefault();
     const btn = document.getElementById("reset-submit-btn");
     btn.disabled = true;
+    btn.textContent = "Updating...";
     try {
       const res = await resetPassword({
-        token: document.getElementById("reset-token").value.trim(),
+        token: resetGrant,
         new_password: document.getElementById("reset-password").value,
       });
       showAlert(res?.message || "Password updated! Redirecting to login...", "success");
@@ -317,6 +423,7 @@ if (forgotForm || resetForm) {
     } catch (err) {
       showAlert(err.message || "Invalid or expired recovery token.");
       btn.disabled = false;
+      btn.textContent = "Update Password";
     }
   });
 }

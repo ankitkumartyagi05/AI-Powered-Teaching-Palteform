@@ -1,6 +1,7 @@
 from app.models.entities import (
     AnswerOption,
     ConsentRecord,
+    EmailOTP,
     EmailChangeRequest,
     ExamAttempt,
     ExamResponse,
@@ -26,6 +27,7 @@ __all__ = [
     "RefreshToken",
     "PasswordResetToken",
     "EmailChangeRequest",
+    "EmailOTP",
     "ConsentRecord",
     "GrievanceTicket",
     "Video",

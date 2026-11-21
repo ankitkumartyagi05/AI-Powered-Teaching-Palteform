@@ -44,6 +44,11 @@ class ForgotPasswordRequest(BaseModel):
     email: EmailStr
 
 
+class VerifyPasswordResetOtpRequest(BaseModel):
+    email: EmailStr
+    otp: str = Field(pattern=r"^\d{6}$")
+
+
 class ResetPasswordRequest(BaseModel):
     token: str = Field(min_length=6, max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
@@ -60,12 +65,13 @@ class RequestEmailChange(BaseModel):
 
 
 class ConfirmEmailChange(BaseModel):
-    token: str = Field(min_length=6, max_length=128)
+    email: EmailStr
+    token: str = Field(pattern=r"^\d{6}$")
 
 
 class VerifyRegistrationOtpRequest(BaseModel):
     email: EmailStr
-    otp: str = Field(min_length=6, max_length=128)
+    otp: str = Field(pattern=r"^\d{6}$")
 
 
 class ResendOtpRequest(BaseModel):
@@ -133,3 +139,9 @@ class TokenResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     user: UserResponse
+
+
+class RegistrationResponse(BaseModel):
+    message: str
+    email: EmailStr
+    verification_required: bool

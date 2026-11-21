@@ -5,7 +5,7 @@
   # 🎓 PathZeo Learning
 
   <a href="https://git.io/typing-svg">
-    <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=22&pause=1200&color=38BDF8&center=true&vCenter=true&width=640&lines=Learn+smarter.+Understand+deeper.+Move+forward.;AI-Powered+Teaching+%26+Deep+Comprehension+Platform;1-Hour+Locked+Study+Blocks+%2B+AI+Quizzes;End-to-End+Enterprise+Security+%2B+Direct+SMTP" alt="Typing SVG" />
+    <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=22&pause=1200&color=38BDF8&center=true&vCenter=true&width=640&lines=Learn+smarter.+Understand+deeper.+Move+forward.;AI-Powered+Teaching+%26+Deep+Comprehension+Platform;1-Hour+Locked+Study+Blocks+%2B+AI+Quizzes;End-to-End+Enterprise+Security+%2B+Brevo+Transactional+Email" alt="Typing SVG" />
   </a>
 
   <p align="center">
@@ -18,11 +18,11 @@
     <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" /></a>
     <a href="https://supabase.com/"><img src="https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white" alt="Supabase" /></a>
     <a href="https://ai.google.dev/"><img src="https://img.shields.io/badge/Google%20Gemini-3.8--Flash-8E75B2?style=for-the-badge&logo=google&logoColor=white" alt="Gemini" /></a>
-    <img src="https://img.shields.io/badge/Email-SMTP%20%2B%20HTTPS%20API-0284c7?style=for-the-badge&logo=gmail&logoColor=white" alt="SMTP and HTTPS email API" />
+    <img src="https://img.shields.io/badge/Email-Brevo%20Transactional%20API-0284c7?style=for-the-badge&logo=brevo&logoColor=white" alt="Brevo Transactional Email API" />
   </p>
 
   <p align="center">
-    <img src="https://img.shields.io/badge/Tests-25%20Passed%20(100%25)-brightgreen?style=flat-square&logo=pytest&logoColor=white" alt="Pytest" />
+    <img src="https://img.shields.io/badge/Tests-45%20Passed-brightgreen?style=flat-square&logo=pytest&logoColor=white" alt="Pytest" />
     <img src="https://img.shields.io/badge/Security-OWASP%20Audited-blue?style=flat-square&logo=shield&logoColor=white" alt="Security" />
     <img src="https://img.shields.io/badge/HTTPS-Enforced%20%2F%20HSTS-success?style=flat-square&logo=letsencrypt&logoColor=white" alt="HTTPS" />
     <img src="https://img.shields.io/badge/License-MIT-orange?style=flat-square" alt="License" />
@@ -62,7 +62,7 @@
     <td width="50%" valign="top">
       <h3>🛡️ Enterprise-Grade Security</h3>
       <ul>
-        <li><strong>Password Recovery Emails:</strong> Token/OTP delivery via SMTP or an HTTPS email API, with single-use SHA-256 tokens.</li>
+        <li><strong>Email Verification &amp; Password Recovery:</strong> Brevo-delivered single-use OTPs stored as HMAC-SHA256 hashes.</li>
         <li><strong>Two-Factor Authentication (MFA):</strong> TOTP Authenticator support with automatic prompt for 2FA-enabled accounts.</li>
         <li><strong>Under-18 Learner Protection:</strong> Native DOB calendar integration with automatic guardian consent enforcement.</li>
       </ul>
@@ -111,7 +111,7 @@
 | Domain | Status | Description |
 | :--- | :---: | :--- |
 | **Authentication** | 🟢 Complete | Multi-tenant auth with JWT, HttpOnly cookies, token rotation, and TOTP 2FA. |
-| **Password Recovery** | 🟢 Complete | Integrated with SMTP and Resend HTTPS API for automated OTP & recovery links. |
+| **Email Verification & Recovery** | 🟢 Complete | Brevo Transactional Email API with persisted, single-use OTPs. |
 | **Guardian Gate** | 🟢 Complete | DOB calendar widget dynamically checks age; enforces guardian details for &lt;18. |
 | **Video Processing** | 🟢 Complete | Ingestion pipeline with YouTube transcripts, Whisper, and chunked study topics. |
 | **AI Study Assets** | 🟢 Complete | Structured study notes, key concept diagrams, and targeted exam questions. |
@@ -129,7 +129,7 @@ flowchart TD
     subgraph Security Layer
         API --> Guard[🛡️ Rate Limiter & Security Headers]
         Guard --> AuthServ[🔐 Auth & Session Service]
-        AuthServ --> SMTP[📧 SMTP or HTTPS Email API]
+        AuthServ --> Brevo[📧 Brevo Transactional Email API]
     end
 
     subgraph Data & AI Infrastructure
@@ -158,7 +158,7 @@ cp .env.example .env       # macOS / Linux
 ```
 
 > [!TIP]
-> Configure your SMTP host, port, verified sender and (if required) username/password in `.env`, as well as `GEMINI_API_KEY`, to use email delivery and AI study features.
+> Configure the Brevo API key, verified sender and OTP hashing secret in `.env`, as well as `GEMINI_API_KEY`, to use email delivery and AI study features.
 
 ### 3️⃣ Set Up Python Environment
 ```bash
@@ -242,12 +242,13 @@ Browse to **`https://localhost:8000`** — Cookies will be automatically secured
 | `APP_ENV` | `development` | Set to `production` for production mode |
 | `DATABASE_URL` | SQLite / PostgreSQL | Async database connection string |
 | `SECRET_KEY` | `dev-secret...` | Cryptographic secret for signing JWT tokens (min 32 chars in prod) |
-| `EMAIL_PROVIDER` | `smtp` | `smtp` or `resend` (HTTPS API, useful when SMTP egress is blocked) |
-| `RESEND_API_KEY` | — | Resend API key when `EMAIL_PROVIDER=resend` |
-| `SMTP_USER` | `user@gmail.com` | SMTP username for automated password recovery and OTP emails |
-| `SMTP_PASSWORD` | `app-password` | SMTP app password for authentication |
-| `SMTP_HOST` / `SMTP_PORT` | `smtp.gmail.com` / `587` | SMTP server and port provided by your mail provider |
-| `SMTP_FROM_EMAIL` | `SMTP_USER` | Verified sender address shown to recipients |
+| `BREVO_API_KEY` | — | Private Brevo API key used only by the backend |
+| `BREVO_SENDER_EMAIL` | — | Sender address verified in Brevo |
+| `BREVO_SENDER_NAME` | `AI Teaching Platform` | Sender name shown to recipients |
+| `BREVO_API_URL` | Brevo v3 email endpoint | HTTPS Transactional Email API URL |
+| `OTP_HASH_SECRET` | — | Dedicated random secret (at least 32 characters), different from `SECRET_KEY` |
+| `OTP_EXPIRE_MINUTES` | `5` | OTP validity duration |
+| `OTP_COOLDOWN_SECONDS` | `60` | Minimum time between OTP sends to an address |
 | `GEMINI_API_KEY` | `...` | Google Gemini API key for lecture comprehension & quiz generation |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Selected Gemini model |
 | `COOKIE_SECURE` | `false` | Set to `true` when running over HTTPS |
@@ -274,16 +275,15 @@ AI_PROVIDER=gemini
 GEMINI_API_KEY=your-gemini-key
 GEMINI_MODEL=gemini-3.8-flash
 
-# Email Service (SMTP or Resend HTTPS API)
-EMAIL_PROVIDER=smtp
-SMTP_HOST=smtp.your-provider.com
-SMTP_PORT=587
-SMTP_USE_TLS=true
-SMTP_USE_SSL=false
-SMTP_USER=your-smtp-username
-SMTP_PASSWORD=your-smtp-password
-SMTP_FROM_NAME="PathZeo Learning"
-SMTP_FROM_EMAIL=verified-sender@your-domain.com
+# Brevo Transactional Email API
+BREVO_API_KEY=your-private-brevo-api-key
+BREVO_SENDER_EMAIL=verified-sender@your-domain.com
+BREVO_SENDER_NAME="AI Teaching Platform"
+BREVO_API_URL=https://api.brevo.com/v3/smtp/email
+OTP_HASH_SECRET=generate-a-separate-random-secret-at-least-32-characters-long
+OTP_EXPIRE_MINUTES=5
+OTP_COOLDOWN_SECONDS=60
+MAX_OTP_ATTEMPTS=5
 
 COOKIE_SECURE=false
 ENFORCE_HTTPS=false
@@ -294,27 +294,14 @@ ENFORCE_HTTPS=false
 
 ## 🧪 Testing & Verification
 
-The project includes a comprehensive test suite covering OWASP security, authentication edge cases, race conditions, and video ingestion workflows.
+The test suite includes mocked Brevo API delivery, persisted OTP lifecycle and authentication integration, security controls, and video workflows. Unit tests never make real email requests.
 
 ```bash
-# Run complete test suite
+# Focused transactional email and OTP coverage
+python -m pytest backend/tests/test_email_service.py backend/tests/test_otp_flows.py -q
+
+# Complete backend suite
 python -m pytest backend -v
-```
-
-```text
-============================= test session starts =============================
-collected 25 items
-
-backend/tests/test_app.py::test_health_and_frontend_pages PASSED         [  4%]
-backend/tests/test_app.py::test_auth_dob_minor_validation_and_reset PASSED [ 24%]
-backend/tests/test_security_audit.py::test_1_prevent_email_enumeration PASSED [ 32%]
-backend/tests/test_security_audit.py::test_4_login_brute_force PASSED    [ 36%]
-backend/tests/test_security_audit.py::test_8_token_rotation PASSED       [ 44%]
-backend/tests/test_security_audit.py::test_17_administrator_mfa PASSED   [ 72%]
-backend/tests/test_stage2_security.py::test_sql_injection PASSED         [ 80%]
-backend/tests/test_stage2_security.py::test_concurrent_refresh PASSED    [ 92%]
-
-====================== 25 passed in 8.91s (100% SUCCESS) ======================
 ```
 
 ---
@@ -331,16 +318,35 @@ PathZeo Learning is configured for zero-friction deployment on platforms like **
 * **Health Check Path:** `/health`
 
 > [!NOTE]
-> In production, provide all sensitive variables (`DATABASE_URL`, `SECRET_KEY`, `SMTP_PASSWORD` or `RESEND_API_KEY`, `GEMINI_API_KEY`) through the cloud provider's encrypted dashboard. Never check `.env` into Git!
+> Set production values through Render's encrypted environment settings; never check `.env` or provider credentials into Git.
 
 ### Email delivery setup
 
-1. Copy `.env.example` to `.env` for local development. For deployment, set the values as encrypted environment variables in the backend hosting provider.
-2. Use `EMAIL_PROVIDER=smtp` only when the host permits outbound SMTP. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM_EMAIL`, and, for authenticated SMTP, both `SMTP_USER` and `SMTP_PASSWORD`.
-3. If SMTP fails with a network error such as `Network is unreachable`, use the HTTPS API instead: set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `SMTP_FROM_EMAIL` to a sender address on a domain verified in Resend. HTTPS avoids SMTP ports; a verified sender/domain and Resend account are required.
-4. Restart/redeploy the backend after changing environment variables. Keep credentials out of Git and do not put them in frontend configuration.
+1. Copy `.env.example` to `.env` for local development. Set the Brevo API key and a sender address verified in the Brevo dashboard.
+2. Set `OTP_HASH_SECRET` to a cryptographically random secret of at least 32 characters. Keep it separate from `SECRET_KEY`; changing it invalidates outstanding OTPs.
+3. Keep the Brevo key exclusively in backend environment settings; never put it in frontend configuration.
+4. Apply the database migration from the backend directory with `alembic -c alembic.ini upgrade head` before deploying. It adds only the OTP table and does not alter or delete users.
+5. Restart/redeploy the backend after changing environment variables. Transactional mail is sent over HTTPS to Brevo.
 
-The app sends registration/resend OTPs, password-reset instructions, and email-change verification to the individual account's address. It does not broadcast private authentication messages to every account. Delivery depends on provider credentials, policy/quotas, and a verified sender; production startup validates the selected provider's required configuration.
+Configure these values in Render (keep the existing PostgreSQL `DATABASE_URL` unchanged):
+
+| Variable | Production value |
+| :--- | :--- |
+| `APP_ENV` | `production` |
+| `DATABASE_URL` | Existing Render PostgreSQL connection |
+| `SECRET_KEY` | Random secret, at least 32 characters |
+| `OTP_HASH_SECRET` | Different random secret, at least 32 characters |
+| `BREVO_API_KEY` | Private Brevo API key |
+| `BREVO_SENDER_EMAIL` | Sender address verified in Brevo |
+| `BREVO_SENDER_NAME` | `AI Teaching Platform` |
+| `BREVO_API_URL` | `https://api.brevo.com/v3/smtp/email` |
+| `FRONTEND_URL` | `https://ai-powered-teaching-palteform.onrender.com` |
+| `ALLOWED_ORIGINS` | `https://ai-powered-teaching-palteform.onrender.com` |
+| `ENFORCE_HTTPS` | `true` |
+
+Use Render's Pre-Deploy Command for `cd backend && alembic -c alembic.ini upgrade head` if enabled for the service. Render terminates TLS and forwards HTTPS to the application; production cookies are marked secure automatically.
+
+The app sends registration/resend OTPs, password-reset codes, and email-change verification to the individual account's address. Codes expire after five minutes, have a 60-second resend cooldown and five incorrect attempts, and are stored as HMAC-SHA256 hashes in PostgreSQL. Delivery depends on valid Brevo credentials, account limits and a verified sender.
 
 ---
 

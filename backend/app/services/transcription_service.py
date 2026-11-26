@@ -13,6 +13,10 @@ class YouTubeVideoUnavailable(RuntimeError):
     pass
 
 
+class YouTubeTranscriptBlocked(RuntimeError):
+    pass
+
+
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
 
 
@@ -129,7 +133,7 @@ def probe_video_duration(video_path: Path) -> Optional[int]:
 def _fetch_youtube_segments(video_id: str) -> List[Dict]:
     try:
         from youtube_transcript_api import YouTubeTranscriptApi
-        from youtube_transcript_api._errors import VideoUnavailable
+        from youtube_transcript_api._errors import RequestBlocked, VideoUnavailable
     except ImportError as exc:
         raise RuntimeError("YouTube transcription dependency is not installed.") from exc
 
@@ -142,6 +146,10 @@ def _fetch_youtube_segments(video_id: str) -> List[Dict]:
     except VideoUnavailable as exc:
         raise YouTubeVideoUnavailable("YouTube video is unavailable.") from exc
     except Exception as exc:
+        if isinstance(exc, RequestBlocked):
+            raise YouTubeTranscriptBlocked(
+                "YouTube blocked transcript access from this server; upload the video instead."
+            ) from exc
         raise RuntimeError(f"YouTube transcript unavailable: {exc}") from exc
 
     segments = []

@@ -23,6 +23,39 @@ from app.core.rate_limit import limiter
 from app.services.email_service import get_mock_sent_emails
 
 
+def test_youtube_short_link_with_share_query_parses_video_id():
+    from app.services.transcription_service import youtube_video_id
+
+    assert youtube_video_id(
+        "https://youtu.be/qQEigNVHlX8?si=MF7Su35V8cm49C1T"
+    ) == "qQEigNVHlX8"
+
+
+@pytest.mark.asyncio
+async def test_youtube_transcript_block_is_reported_as_actionable_error(monkeypatch):
+    from youtube_transcript_api import YouTubeTranscriptApi
+    from youtube_transcript_api._errors import RequestBlocked
+
+    from app.services.transcription_service import (
+        YouTubeTranscriptBlocked,
+        transcribe_youtube,
+    )
+
+    def blocked_transcript(_api, _video_id, languages=None):
+        raise RequestBlocked("qQEigNVHlX8")
+
+    monkeypatch.setattr(
+        YouTubeTranscriptApi,
+        "fetch",
+        blocked_transcript,
+    )
+
+    with pytest.raises(YouTubeTranscriptBlocked, match="upload the video instead"):
+        await transcribe_youtube(
+            "https://youtu.be/qQEigNVHlX8?si=MF7Su35V8cm49C1T"
+        )
+
+
 @pytest.fixture(scope="module")
 def client():
     if TEST_DB.exists():

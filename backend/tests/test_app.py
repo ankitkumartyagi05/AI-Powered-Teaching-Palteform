@@ -1,4 +1,5 @@
 import os
+import json
 import re
 import sys
 from pathlib import Path
@@ -185,7 +186,59 @@ def test_auth_dob_minor_validation_and_reset(client: TestClient):
     assert login_new.status_code == 200
 
 
-def test_lecture_segments_study_and_quiz_flow(client: TestClient):
+def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
+    async def transcribe_test_video(_source_url):
+        return [
+            {
+                "sequence_no": 0,
+                "start_seconds": 0,
+                "end_seconds": 1800,
+                "text": "Test lecture source for the first half.",
+                "confidence": 1,
+            },
+            {
+                "sequence_no": 1,
+                "start_seconds": 1800,
+                "end_seconds": 3600,
+                "text": "Test lecture source for the second half.",
+                "confidence": 1,
+            },
+            {
+                "sequence_no": 2,
+                "start_seconds": 3600,
+                "end_seconds": 5400,
+                "text": "Test lecture source for the third half.",
+                "confidence": 1,
+            },
+        ]
+
+    def fake_ai(instruction, title, source_text):
+        assert source_text
+        if "multiple-choice questions" in instruction:
+            count = int(re.search(r"exactly (\d+)", instruction).group(1))
+            return json.dumps(
+                {
+                    "questions": [
+                        {
+                            "question_text": f"Question {index + 1} about {title}?",
+                            "explanation": f"Explanation from {source_text}",
+                            "options": [
+                                {"text": "Supported by the topic", "is_correct": True},
+                                {"text": "Unrelated choice A", "is_correct": False},
+                                {"text": "Unrelated choice B", "is_correct": False},
+                                {"text": "Unrelated choice C", "is_correct": False},
+                            ],
+                        }
+                        for index in range(count)
+                    ]
+                }
+            )
+        if "Mermaid" in instruction:
+            return 'flowchart TD\n  A["Topic source"] --> B["Evidence"]'
+        return f"# {title}\n\n{source_text}"
+
+    monkeypatch.setattr("app.api.v1.videos.transcribe_youtube", transcribe_test_video)
+    monkeypatch.setattr("app.api.v1.study.generate_learning_content", fake_ai)
     login = client.post(
         "/api/v1/auth/login",
         json={"email": "learner@example.com", "password": "NewStrongPassword456"},
@@ -209,6 +262,44 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient):
     topics = client.get(f"/api/v1/videos/{video_id}/topics", headers=headers).json()
     assert len(topics) >= 2
 
+    first_scratch = client.put(
+        f"/api/v1/topics/{topics[0]['id']}/scratchpad",
+        headers=headers,
+        json={"content": "Notes for the first topic"},
+    )
+    second_scratch = client.put(
+        f"/api/v1/topics/{topics[1]['id']}/scratchpad",
+        headers=headers,
+        json={"content": "Notes for the second topic"},
+    )
+    assert first_scratch.status_code == second_scratch.status_code == 200
+    client.cookies.clear()
+    assert client.get(
+        f"/api/v1/topics/{topics[0]['id']}/scratchpad", headers=headers
+    ).json()["content"] == "Notes for the first topic"
+    assert client.get(
+        f"/api/v1/topics/{topics[1]['id']}/scratchpad", headers=headers
+    ).json()["content"] == "Notes for the second topic"
+    exported = client.get("/api/v1/privacy/export-data", headers=headers).json()
+    assert {
+        row["topic_id"]: row["content"] for row in exported["topic_scratchpads"]
+    }[topics[0]["id"]] == "Notes for the first topic"
+    first_notes = client.post(
+        f"/api/v1/topics/{topics[0]['id']}/notes",
+        headers=headers,
+        json={"format_type": "structured"},
+    ).json()["content"]
+    second_notes = client.post(
+        f"/api/v1/topics/{topics[1]['id']}/notes",
+        headers=headers,
+        json={"format_type": "structured"},
+    ).json()["content"]
+    assert "first half" in first_notes and "second half" not in first_notes
+    assert "second half" in second_notes and "first half" not in second_notes
+    assert client.get(
+        f"/api/v1/topics/{topics[0]['id']}/scratchpad"
+    ).status_code == 401
+
     # Generate notes & diagram
     notes = client.post(f"/api/v1/videos/{video_id}/notes", headers=headers, json={"format_type": "structured"})
     assert notes.status_code == 200
@@ -216,9 +307,16 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient):
         f"/api/v1/topics/{topics[0]['id']}/diagram", headers=headers, json={"diagram_type": "flowchart"}
     )
     assert diag.status_code == 200
+    assert client.get(
+        f"/api/v1/topics/{topics[0]['id']}/assets", headers=headers
+    ).json()[0]["content"].startswith("flowchart")
 
     # Generate & submit quiz
-    exam = client.post(f"/api/v1/videos/{video_id}/exams", headers=headers, json={"question_count": 3})
+    exam = client.post(
+        f"/api/v1/videos/{video_id}/exams",
+        headers=headers,
+        json={"question_count": 3, "topic_id": topics[0]["id"]},
+    )
     assert exam.status_code == 200
     attempt_id = exam.json()["id"]
     attempt = client.get(f"/api/v1/attempts/{attempt_id}", headers=headers).json()
@@ -230,6 +328,23 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient):
     assert sub.status_code == 200
     assert sub.json()["status"] == "submitted"
 
+    from types import SimpleNamespace
+    from app.services import ai_service
+
+    monkeypatch.setattr(
+        ai_service,
+        "get_settings",
+        lambda: SimpleNamespace(AI_PROVIDER="gemini", GEMINI_API_KEY="replace-me"),
+    )
+    monkeypatch.setattr("app.api.v1.study.generate_learning_content", ai_service.generate_learning_content)
+    missing_ai_config = client.post(
+        f"/api/v1/topics/{topics[0]['id']}/notes",
+        headers=headers,
+        json={"format_type": "structured"},
+    )
+    assert missing_ai_config.status_code == 503
+    assert "GEMINI_API_KEY" in missing_ai_config.json()["detail"]
+
     # Test automatic 30-minute segment completion and auto-unlock
     complete_res = client.post(f"/api/v1/videos/{video_id}/segments/1/complete", headers=headers)
     assert complete_res.status_code == 200
@@ -237,3 +352,9 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient):
     assert comp_data["segments"][0]["is_completed"] is True
     assert comp_data["segments"][0]["completion_percent"] == 100.0
     assert comp_data["locked_hour"] is None  # Hour 1 unlocked automatically!
+    skip_ahead = client.post(
+        f"/api/v1/videos/{video_id}/segments/lock",
+        headers=headers,
+        json={"hour": 3},
+    )
+    assert skip_ahead.status_code == 409

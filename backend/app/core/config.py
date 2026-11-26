@@ -43,7 +43,7 @@ class Settings(BaseSettings):
 
     AI_PROVIDER: str = "gemini"
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-3.8-flash"
+    GEMINI_MODEL: str = "gemini-2.5-flash"
     TRANSCRIPTION_PROVIDER: str = "auto"
 
     MAX_UPLOAD_BYTES: int = 524288000

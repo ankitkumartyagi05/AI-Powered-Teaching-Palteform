@@ -46,6 +46,8 @@ class DataExportResponse(BaseModel):
     profile: Dict[str, Any]
     consents: List[Dict[str, Any]]
     learning_videos: List[Dict[str, Any]]
+    topic_progress: List[Dict[str, Any]] = Field(default_factory=list)
+    topic_scratchpads: List[Dict[str, Any]] = Field(default_factory=list)
     exam_attempts: List[Dict[str, Any]]
     reviews: List[Dict[str, Any]]
     feedback_submissions: List[Dict[str, Any]]

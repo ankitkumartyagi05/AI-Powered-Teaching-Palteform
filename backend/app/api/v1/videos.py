@@ -1,4 +1,3 @@
-import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -32,7 +31,6 @@ from app.schemas.video import (
     YoutubeVideoRequest,
 )
 import time
-from app.services.ai_service import build_default_topics
 from app.services.segment_service import build_segments_payload
 from app.services.transcription_service import transcribe_uploaded_video, transcribe_youtube
 
@@ -61,53 +59,6 @@ def _video_dict(v: Video) -> dict:
         "locked_hour": v.locked_hour,
         "created_at": v.created_at,
     }
-
-
-async def _seed_initial_learning_artifacts(db: AsyncSession, video: Video, title: str, duration: int = 3600) -> None:
-    video.duration_seconds = duration
-    video.processing_status = "ready"
-    video.locked_hour = 1
-
-    transcript_id = str(uuid.uuid4())
-    transcript = Transcript(
-        id=transcript_id,
-        video_id=video.id,
-        language_code="en",
-        source="auto",
-        provider_model="pathzeo-grounded",
-    )
-    db.add(transcript)
-
-    topic_defs = build_default_topics(title, duration)
-    segments = []
-    topics = []
-    for idx, td in enumerate(topic_defs):
-        seg_id = str(uuid.uuid4())
-        seg = TranscriptSegment(
-            id=seg_id,
-            transcript_id=transcript_id,
-            sequence_no=idx,
-            start_seconds=td["start_seconds"],
-            end_seconds=td["end_seconds"],
-            text=f"{td['title']}: {td['summary']}",
-            confidence=0.95,
-        )
-        segments.append(seg)
-        topics.append(
-            Topic(
-                id=str(uuid.uuid4()),
-                video_id=video.id,
-                title=td["title"],
-                summary=td["summary"],
-                start_seconds=td["start_seconds"],
-                end_seconds=td["end_seconds"],
-                sort_order=td["sort_order"],
-                evidence_segment_ids=[seg_id],
-            )
-        )
-    db.add_all(segments)
-    db.add_all(topics)
-    await db.flush()
 
 
 async def _replace_with_transcript_artifacts(
@@ -163,6 +114,7 @@ async def _replace_with_transcript_artifacts(
         text = " ".join(s["text"].strip() for s in slot_segments[:8]).strip()
         if not text:
             continue
+        slot_sequences = {int(segment["sequence_no"]) for segment in slot_segments}
         topics.append(Topic(
             id=str(uuid.uuid4()),
             video_id=video.id,
@@ -171,7 +123,9 @@ async def _replace_with_transcript_artifacts(
             start_seconds=float(start),
             end_seconds=float(end),
             sort_order=slot - 1,
-            evidence_segment_ids=[],
+            evidence_segment_ids=[
+                segment.id for segment in db_segments if segment.sequence_no in slot_sequences
+            ],
         ))
     db.add_all(topics)
     await db.flush()
@@ -435,10 +389,6 @@ async def add_youtube_video(
     )
     db.add(video)
     await db.flush()
-    settings = get_settings()
-    if settings.APP_ENV.lower() in ("development", "test", "testing"):
-        await _seed_initial_learning_artifacts(db, video, title, 3600)
-
     job = ProcessingJob(
         video_id=video.id,
         user_id=user.id,
@@ -453,36 +403,24 @@ async def add_youtube_video(
     await db.refresh(video)
     background_tasks.add_task(_process_video, db, video.id, user.id)
     invalidate_dashboard_cache(user.id)
-    return {"video": _video_dict(video), "job_id": job.id, "message": "Lecture imported and ready."}
+    return {
+        "video": _video_dict(video),
+        "job_id": job.id,
+        "message": "Lecture import started. Topics will appear after transcription completes.",
+    }
 
 
 @router.post("/videos/youtube/playlist", status_code=status.HTTP_201_CREATED)
 async def add_youtube_playlist(
     payload: YoutubePlaylistRequest,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    parsed = urlparse(payload.url)
-    list_id = parse_qs(parsed.query).get("list", ["playlist"])[0]
-    prefix = f"{payload.course_prefix} - " if payload.course_prefix else ""
-    count = min(payload.max_videos or 3, 10)
-    created = []
-    for idx in range(1, count + 1):
-        title = f"{prefix}Playlist Lecture {idx} ({list_id[:10]})"
-        v = Video(user_id=user.id, source_type="youtube", source_url=payload.url, title=title)
-        db.add(v)
-        await db.flush()
-        await _seed_initial_learning_artifacts(db, v, title, 3600)
-        created.append(_video_dict(v))
-    await db.commit()
-    invalidate_dashboard_cache(user.id)
-    return {
-        "playlist_id": list_id,
-        "playlist_title": f"{prefix}Course Playlist",
-        "imported_count": len(created),
-        "items": created,
-        "message": f"Imported {len(created)} playlist lectures.",
-    }
+    raise HTTPException(
+        status_code=501,
+        detail="Playlist ingestion is not configured. Import individual video URLs instead.",
+    )
 
 
 @router.post("/videos/uploads/initiate")
@@ -550,11 +488,7 @@ async def complete_upload(
     ).scalar_one_or_none()
     if not video:
         raise HTTPException(status_code=404, detail="Video not found.")
-    settings = get_settings()
-    if settings.APP_ENV.lower() in ("development", "test", "testing"):
-        await _seed_initial_learning_artifacts(db, video, video.title, 3600)
-    else:
-        video.processing_status = "processing"
+    video.processing_status = "processing"
     job = ProcessingJob(
         video_id=video.id,
         user_id=user.id,
@@ -602,6 +536,10 @@ async def process_video(
         raise HTTPException(status_code=404, detail="Video not found.")
     if video.processing_status == "ready":
         return {"video_id": video.id, "status": "ready", "message": "Lecture is ready."}
+    if video.processing_status == "processing":
+        return {"video_id": video.id, "status": "processing", "message": "Lecture transcription is in progress."}
+    video.processing_status = "processing"
+    await db.commit()
     background_tasks.add_task(_process_video, db, video.id, user.id)
     return {"video_id": video.id, "status": "processing", "message": "Lecture transcription started."}
 
@@ -714,6 +652,8 @@ async def get_topics(video_id: str, user: User = Depends(get_current_user), db: 
             "sort_order": t.sort_order,
             "completion_percent": float(pmap[t.id].completion_percent) if t.id in pmap else 0.0,
             "completed_manually": bool(pmap[t.id].completed_manually) if t.id in pmap else False,
+            "watched_seconds": int(pmap[t.id].watched_seconds) if t.id in pmap else 0,
+            "last_position_seconds": int(pmap[t.id].last_position_seconds) if t.id in pmap else 0,
         }
         for t in topics
     ]
@@ -741,6 +681,15 @@ async def lock_segment(
     ).scalar_one_or_none()
     if not video:
         raise HTTPException(status_code=404, detail="Video not found.")
+    state = await build_segments_payload(db, video, user.id)
+    segments = state.get("segments", [])
+    target_segment = next((segment for segment in segments if segment["hour"] == payload.hour), None)
+    if not target_segment:
+        raise HTTPException(status_code=404, detail="Study session not found.")
+    if state.get("locked_hour") and state["locked_hour"] != payload.hour:
+        raise HTTPException(status_code=409, detail="Complete the currently locked session before switching.")
+    if any(not segment["is_completed"] for segment in segments if segment["hour"] < payload.hour):
+        raise HTTPException(status_code=409, detail="Complete earlier sessions before unlocking this session.")
     video.locked_hour = payload.hour
     await db.commit()
     return await build_segments_payload(db, video, user.id)
@@ -758,6 +707,8 @@ async def complete_segment(
     ).scalar_one_or_none()
     if not video:
         raise HTTPException(status_code=404, detail="Video not found.")
+    if video.locked_hour != hour:
+        raise HTTPException(status_code=409, detail="Only the currently locked session can be completed.")
 
     from app.services.segment_service import SEGMENT_SECONDS
     start_s = (hour - 1) * SEGMENT_SECONDS

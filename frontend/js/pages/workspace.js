@@ -10,11 +10,15 @@ import {
   lockSegmentHour,
   completeSegment,
   updateVideoPosition,
-  getScratchpad,
-  saveScratchpad,
 } from "../api/videos.js";
-import { updateTopicProgress, generateTopicExplanation, generateTopicDiagram } from "../api/topics.js";
-import { generateNotes } from "../api/study.js";
+import {
+  updateTopicProgress,
+  generateTopicExplanation,
+  generateTopicDiagram,
+  getTopicScratchpad,
+  saveTopicScratchpad,
+} from "../api/topics.js";
+import { generateTopicNotes, getTopicAssets } from "../api/study.js";
 import { generateExam } from "../api/exams.js";
 import { escapeHtml, renderSafeMarkdown } from "../utils/sanitizer.js";
 import { formatTimestamp } from "../utils/formatting.js";
@@ -34,6 +38,16 @@ let selectedTopicId = null;
 let segmentsData = null;
 let lockedHour = null;
 let lastSavedPos = 0;
+let currentUserId = null;
+let transcriptSegments = [];
+let selectionVersion = 0;
+let lastObservedTime = null;
+let processingPollTimer = null;
+let processingPollInFlight = false;
+const progressSyncRemainders = new Map();
+const scratchpadContent = new Map();
+const scratchpadTimers = new Map();
+const scratchpadSaves = new Map();
 
 // 30-Minute Study Slot tracking state
 let activeSlot = {
@@ -43,6 +57,7 @@ let activeSlot = {
   isCustom: false,
   isCompleted: false,
   autoCompleteTriggered: false,
+  watchedSeconds: 0,
 };
 
 function formatMMSS(seconds) {
@@ -79,7 +94,7 @@ function updateSlotUI(currentVideoTime = 0) {
 
   const startS = activeSlot.startSeconds || 0;
   const target = activeSlot.targetDuration || SLOT_TARGET_SECONDS;
-  const contentWatched = Math.max(0, Math.min(target, currentVideoTime - startS));
+  const contentWatched = Math.max(0, Math.min(target, activeSlot.watchedSeconds || 0));
   const pct = Math.min(100, Math.round((contentWatched / target) * 100));
 
   if (timerDisplay) {
@@ -124,28 +139,9 @@ function updateSlotUI(currentVideoTime = 0) {
 
 async function triggerAutoSlotCompletion(hour) {
   if (activeSlot.autoCompleteTriggered) return;
-  activeSlot.autoCompleteTriggered = true;
-  activeSlot.isCompleted = true;
-
   const startS = activeSlot.startSeconds || 0;
   const target = activeSlot.targetDuration || SLOT_TARGET_SECONDS;
   const endS = startS + target;
-
-  // 1. Immediately mark all topics in this slot as 100% complete in-memory
-  topics.forEach((t) => {
-    if (Number(t.start_seconds || 0) < endS && Number(t.end_seconds || 0) > startS) {
-      t.completion_percent = 100;
-      t.completed_manually = false;
-    }
-  });
-  renderTopics();
-
-  // 2. Show celebration completion banner
-  const compAlert = document.getElementById("slot-completed-alert");
-  if (compAlert) compAlert.classList.remove("hidden");
-  showToast("🎉 30-Minute Study Session Completed! Automatically marked as done.", "success");
-
-  // 3. Notify backend atomic segment completion
   try {
     if (hour) {
       const updated = await completeSegment(videoId, hour);
@@ -153,22 +149,58 @@ async function triggerAutoSlotCompletion(hour) {
       const activeSeg = (updated.segments || []).find((x) => x.hour === updated.locked_hour);
       applyStrictFocusLock(updated.locked_hour || null, activeSeg);
       renderSegments();
+    } else {
+      const covered = topics.filter(
+        (topic) => Number(topic.start_seconds || 0) < endS && Number(topic.end_seconds || 0) > startS
+      );
+      await Promise.all(
+        covered.map((topic) =>
+          updateTopicProgress(topic.id, {
+            watched_seconds: Number(topic.watched_seconds || 0),
+            completion_percent: 100,
+            completed_manually: false,
+            last_position_seconds: Math.floor(Number(topic.end_seconds || 0)),
+          })
+        )
+      );
     }
   } catch (err) {
-    console.error("Auto completion sync:", err);
+    showToast(err.message || "Could not save completed study session.", "error");
+    return;
   }
 
-  // 4. Update UI to 100%
-  updateSlotUI(endS);
+  activeSlot.autoCompleteTriggered = true;
+  activeSlot.isCompleted = true;
+  topics.forEach((topic) => {
+    if (Number(topic.start_seconds || 0) < endS && Number(topic.end_seconds || 0) > startS) {
+      topic.completion_percent = 100;
+      topic.completed_manually = false;
+    }
+  });
+  renderTopics();
+  const compAlert = document.getElementById("slot-completed-alert");
+  if (compAlert) compAlert.classList.remove("hidden");
+  showToast("30-minute study session completed and saved.", "success");
+  updateSlotUI();
+  await refreshSegments();
 }
 
 function syncActiveSlotToSession(hour, seg) {
   activeSlot.hour = hour || 1;
   activeSlot.startSeconds = seg ? Number(seg.start_seconds || 0) : ((hour - 1) * SLOT_TARGET_SECONDS);
-  activeSlot.targetDuration = SLOT_TARGET_SECONDS;
+  const sessionEnd = seg ? Number(seg.end_seconds || 0) : activeSlot.startSeconds + SLOT_TARGET_SECONDS;
+  activeSlot.targetDuration = Math.min(SLOT_TARGET_SECONDS, Math.max(1, sessionEnd - activeSlot.startSeconds));
   activeSlot.isCustom = false;
   activeSlot.isCompleted = Boolean(seg?.is_completed);
   activeSlot.autoCompleteTriggered = Boolean(seg?.is_completed);
+  const slotEnd = activeSlot.startSeconds + SLOT_TARGET_SECONDS;
+  const slotTopics = topics.filter(
+    (topic) => Number(topic.start_seconds || 0) < slotEnd && Number(topic.end_seconds || 0) > activeSlot.startSeconds
+  );
+  activeSlot.watchedSeconds = Math.min(
+    activeSlot.targetDuration,
+    slotTopics.reduce((total, topic) => total + Math.max(0, Number(topic.watched_seconds || 0)), 0)
+  );
 
   const nameEl = document.getElementById("slot-name-label");
   if (nameEl) nameEl.textContent = `30-Minute Study Slot (Session ${hour || 1})`;
@@ -178,8 +210,7 @@ function syncActiveSlotToSession(hour, seg) {
     else compAlert.classList.add("hidden");
   }
 
-  const curT = player?.getCurrentTime() || activeSlot.startSeconds;
-  updateSlotUI(curT);
+  updateSlotUI(player?.getCurrentTime() || activeSlot.startSeconds);
 }
 
 function applyStrictFocusLock(hourNum, seg) {
@@ -199,10 +230,60 @@ function applyStrictFocusLock(hourNum, seg) {
     if (progEl) {
       progEl.textContent = total > 0 ? `${completed}/${total} topics (${pct}%)` : `${pct}% complete`;
     }
-    player?.setBounds(seg.start_seconds ?? 0, seg.end_seconds ?? null);
   } else {
     banner.classList.add("hidden");
-    player?.setBounds(0, null);
+  }
+  applyTopicPlaybackBounds(selectedTopic());
+}
+
+function applyTopicPlaybackBounds(topic) {
+  if (!player) return;
+  if (topic && Number(topic.completion_percent || 0) >= 99.9) {
+    player.setBounds(Number(topic.start_seconds || 0), Number(topic.end_seconds));
+    return;
+  }
+  if (lockedHour) {
+    const lockedSegment = (segmentsData?.segments || []).find((segment) => segment.hour === lockedHour);
+    if (lockedSegment) {
+      player.setBounds(lockedSegment.start_seconds, lockedSegment.end_seconds);
+      return;
+    }
+  }
+  player.setBounds(0, null);
+}
+
+async function recordTopicWatch(topic, seconds, position) {
+  if (!topic || seconds <= 0 || Number(topic.completion_percent || 0) >= 99.9) return;
+  const duration = Math.max(1, Number(topic.end_seconds || 0) - Number(topic.start_seconds || 0));
+  topic.watched_seconds = Math.min(duration, Number(topic.watched_seconds || 0) + seconds);
+  const completionPercent = Math.min(99.9, (topic.watched_seconds / duration) * 100);
+  topic.completion_percent = Math.max(Number(topic.completion_percent || 0), completionPercent);
+  const remainder = (progressSyncRemainders.get(topic.id) || 0) + seconds;
+  if (remainder < 8 && topic.watched_seconds < duration) {
+    progressSyncRemainders.set(topic.id, remainder);
+    renderTopics();
+    return;
+  }
+  progressSyncRemainders.set(topic.id, 0);
+  if (topic.watched_seconds >= duration - 1) topic.completion_percent = 100;
+  renderTopics();
+  try {
+    const saved = await updateTopicProgress(topic.id, {
+      watched_seconds: Math.floor(topic.watched_seconds),
+      completion_percent: topic.completion_percent,
+      completed_manually: false,
+      last_position_seconds: Math.floor(position),
+    });
+    topic.completion_percent = Math.max(topic.completion_percent, Number(saved.completion_percent || 0));
+    if (topic.completion_percent >= 99.9) {
+      topic.completion_percent = 100;
+      topic.completed_manually = false;
+      await refreshSegments();
+    }
+    renderTopics();
+  } catch (err) {
+    progressSyncRemainders.set(topic.id, 8);
+    showToast(err.message || "Could not save topic watch progress.", "error");
   }
 }
 
@@ -278,19 +359,22 @@ function renderTopics() {
     .map((t) => {
       const pct = Math.round(t.completion_percent || 0);
       const isSelected = t.id === selectedTopicId;
+      const duration = Math.max(0, Math.round(Number(t.end_seconds || 0) - Number(t.start_seconds || 0)));
+      const status = pct >= 99.9 ? "Completed" : pct > 0 ? `${pct}% complete` : "Not started";
       return `
-        <div class="topic-item ${isSelected ? "active" : ""}" data-topic-id="${escapeHtml(t.id)}">
+        <div class="topic-item ${isSelected ? "active" : ""}" data-topic-id="${escapeHtml(t.id)}" role="button" tabindex="0" aria-current="${isSelected ? "true" : "false"}">
           <div style="display:flex; justify-content:space-between; gap:0.5rem; align-items:flex-start;">
             <div>
-              <strong style="cursor:pointer;" data-jump-topic="${t.start_seconds}">${escapeHtml(t.title)}</strong>
-              <div class="text-muted" style="font-size:0.78rem;">${formatTimestamp(t.start_seconds)} – ${formatTimestamp(t.end_seconds)}</div>
+              <strong>${escapeHtml(t.title)}</strong>
+              <div class="text-muted" style="font-size:0.78rem;">${formatTimestamp(t.start_seconds)} – ${formatTimestamp(t.end_seconds)} · ${formatMMSS(duration)}</div>
             </div>
             <button type="button" class="btn btn-sm ${pct >= 100 ? "btn-success" : "btn-secondary"}" data-complete-topic="${escapeHtml(t.id)}">
               ${pct >= 100 ? "✓ Done" : "Mark Done"}
             </button>
           </div>
+          <div class="text-muted" style="font-size:0.78rem; margin-top:0.3rem;">${status}</div>
           ${t.summary ? `<p class="text-secondary mt-1" style="font-size:0.85rem; margin-bottom:0.4rem;">${escapeHtml(t.summary)}</p>` : ""}
-          <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+          <div class="progress-track" aria-label="Topic progress ${pct}%"><div class="progress-fill" style="width:${pct}%"></div></div>
         </div>`;
     })
     .join("");
@@ -298,12 +382,16 @@ function renderTopics() {
   updateLectureProgressBar();
 
   host.querySelectorAll("[data-topic-id]").forEach((card) => {
-    card.addEventListener("click", (e) => {
+    const chooseTopic = (e) => {
       if (e.target.closest("button")) return;
-      selectedTopicId = card.getAttribute("data-topic-id");
-      const topic = topics.find((x) => x.id === selectedTopicId);
-      if (topic) player?.seekTo(topic.start_seconds);
-      renderTopics();
+      selectTopic(card.getAttribute("data-topic-id"));
+    };
+    card.addEventListener("click", chooseTopic);
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        chooseTopic(e);
+      }
     });
   });
 
@@ -314,7 +402,7 @@ function renderTopics() {
       if (!topic) return;
       try {
         await updateTopicProgress(tid, {
-          watched_seconds: Math.max(0, Math.floor((topic.end_seconds || 0) - (topic.start_seconds || 0))),
+          watched_seconds: Math.max(0, Math.floor(topic.watched_seconds || 0)),
           completion_percent: 100,
           completed_manually: true,
           last_position_seconds: Math.floor(topic.end_seconds || 0),
@@ -331,17 +419,259 @@ function renderTopics() {
   });
 }
 
+function selectedTopic() {
+  return topics.find((topic) => topic.id === selectedTopicId) || null;
+}
+
+function selectedTopicStorageKey() {
+  return `workspace-topic:${currentUserId}:${videoId}`;
+}
+
+function scratchpadStorageKey(topicId) {
+  return `workspace-scratchpad:${currentUserId}:${videoId}:${topicId}`;
+}
+
+function renderTranscript(topic) {
+  const host = document.getElementById("transcript-list");
+  if (!topic) {
+    host.innerHTML = `<p class="text-muted">Select a topic to view its transcript.</p>`;
+    return;
+  }
+  const relevant = transcriptSegments.filter(
+    (segment) =>
+      Number(segment.end_seconds) > Number(topic.start_seconds) &&
+      Number(segment.start_seconds) < Number(topic.end_seconds)
+  );
+  host.innerHTML = relevant.length
+    ? relevant
+        .map(
+          (segment) => `
+          <button type="button" class="transcript-line" data-seek="${Number(segment.start_seconds)}">
+            <span class="badge badge-muted">${formatTimestamp(segment.start_seconds)}</span>
+            <span>${escapeHtml(segment.text)}</span>
+          </button>`
+        )
+        .join("")
+    : `<p class="text-muted">No transcript is available for this topic yet.</p>`;
+  host.querySelectorAll("[data-seek]").forEach((line) => {
+    line.addEventListener("click", () => player?.seekTo(Number(line.getAttribute("data-seek"))));
+  });
+}
+
+async function renderSelectedDiagram(container, content, isCurrent) {
+  const staging = document.createElement("div");
+  await renderMermaidDiagram(staging, content);
+  if (isCurrent()) container.replaceChildren(...staging.childNodes);
+}
+
+function showTopicDefaults(topic) {
+  const label = document.getElementById("selected-topic-label");
+  if (label) label.textContent = topic ? `Selected topic: ${topic.title}` : "Select a topic to load its learning workspace.";
+  document.getElementById("notes-output").textContent = topic ? "Loading saved notes…" : "Select a topic first.";
+  document.getElementById("diagram-output").textContent = topic ? "Loading saved diagram…" : "Select a topic first.";
+  document.getElementById("explain-output").textContent = topic ? "Ask a question about this topic." : "Select a topic first.";
+}
+
+async function loadSelectedTopic(topic, version) {
+  const [assetsResult, scratchResult] = await Promise.allSettled([
+    getTopicAssets(topic.id),
+    getTopicScratchpad(topic.id),
+  ]);
+  if (version !== selectionVersion || topic.id !== selectedTopicId) return;
+
+  if (assetsResult.status === "rejected") {
+    const message = escapeHtml(assetsResult.reason?.message || "Could not load saved topic materials.");
+    document.getElementById("notes-output").innerHTML = `<div class="alert alert-danger">${message}</div>`;
+    document.getElementById("diagram-output").innerHTML = `<div class="alert alert-danger">${message}</div>`;
+    document.getElementById("explain-output").innerHTML = `<div class="alert alert-danger">${message}</div>`;
+  } else {
+    const byType = new Map();
+    for (const asset of assetsResult.value || []) {
+      if (!byType.has(asset.asset_type)) byType.set(asset.asset_type, asset);
+    }
+    const notes = byType.get("notes");
+    const diagram = byType.get("diagram");
+    const explanation = byType.get("explanation");
+    document.getElementById("notes-output").innerHTML = notes
+      ? renderSafeMarkdown(notes.content || "")
+      : "No notes saved for this topic yet. Generate notes to get started.";
+    document.getElementById("diagram-output").textContent = diagram
+      ? "Rendering saved topic diagram…"
+      : "No diagram saved for this topic yet. Generate one to get started.";
+    if (diagram) {
+      await renderSelectedDiagram(
+        document.getElementById("diagram-output"),
+        diagram.content || "",
+        () => version === selectionVersion && topic.id === selectedTopicId
+      );
+    }
+    if (version !== selectionVersion || topic.id !== selectedTopicId) return;
+    document.getElementById("explain-output").innerHTML = explanation
+      ? renderSafeMarkdown(explanation.content || "")
+      : "Ask a question about this topic to get a source-grounded explanation.";
+  }
+
+  if (scratchResult.status === "fulfilled") {
+    const serverContent = scratchResult.value?.content || "";
+    if (!scratchpadContent.has(topic.id)) {
+      scratchpadContent.set(topic.id, serverContent);
+    }
+    document.getElementById("scratchpad-text").value = scratchpadContent.get(topic.id);
+    document.getElementById("scratchpad-status").textContent = "Changes save automatically.";
+    if (
+      localStorage.getItem(scratchpadStorageKey(topic.id)) !== null &&
+      scratchpadContent.get(topic.id) !== serverContent
+    ) {
+      saveScratchpadNow(topic.id);
+    }
+  } else {
+    document.getElementById("scratchpad-status").textContent =
+      scratchResult.reason?.message || "Could not load this topic's scratchpad.";
+  }
+}
+
+async function selectTopic(topicId, { seek = true } = {}) {
+  const topic = topics.find((item) => item.id === topicId);
+  if (!topic) return;
+  const previousId = selectedTopicId;
+  if (previousId && previousId !== topic.id) saveScratchpadNow(previousId);
+
+  selectedTopicId = topic.id;
+  if (!scratchpadContent.has(topic.id)) {
+    const localDraft = localStorage.getItem(scratchpadStorageKey(topic.id));
+    if (localDraft !== null) scratchpadContent.set(topic.id, localDraft);
+  }
+  localStorage.setItem(selectedTopicStorageKey(), topic.id);
+  renderTopics();
+  renderTranscript(topic);
+  showTopicDefaults(topic);
+  document.getElementById("scratchpad-text").value = scratchpadContent.get(topic.id) || "";
+  document.getElementById("scratchpad-status").textContent = "Loading this topic's scratchpad…";
+  lastObservedTime = null;
+  applyTopicPlaybackBounds(topic);
+  if (seek) player?.seekTo(topic.start_seconds);
+
+  const version = ++selectionVersion;
+  await loadSelectedTopic(topic, version);
+}
+
+function queueScratchpadSave() {
+  const topic = selectedTopic();
+  if (!topic) return;
+  scratchpadContent.set(topic.id, document.getElementById("scratchpad-text").value);
+  localStorage.setItem(scratchpadStorageKey(topic.id), scratchpadContent.get(topic.id));
+  document.getElementById("scratchpad-status").textContent = "Saving…";
+  const pending = scratchpadTimers.get(topic.id);
+  if (pending) window.clearTimeout(pending);
+  scratchpadTimers.set(
+    topic.id,
+    window.setTimeout(() => {
+      scratchpadTimers.delete(topic.id);
+      saveScratchpadNow(topic.id);
+    }, 700)
+  );
+}
+
+async function saveScratchpadNow(topicId) {
+  const pending = scratchpadTimers.get(topicId);
+  if (pending) {
+    window.clearTimeout(pending);
+    scratchpadTimers.delete(topicId);
+  }
+  if (!scratchpadContent.has(topicId)) return;
+  if (scratchpadSaves.has(topicId)) await scratchpadSaves.get(topicId);
+
+  const content = scratchpadContent.get(topicId);
+  const save = saveTopicScratchpad(topicId, content)
+    .then(() => {
+      if (selectedTopicId === topicId && scratchpadContent.get(topicId) === content) {
+        document.getElementById("scratchpad-status").textContent = "Saved automatically.";
+      }
+      if (localStorage.getItem(scratchpadStorageKey(topicId)) === content) {
+        localStorage.removeItem(scratchpadStorageKey(topicId));
+      }
+    })
+    .catch((err) => {
+      if (selectedTopicId === topicId) {
+        document.getElementById("scratchpad-status").textContent = err.message || "Autosave failed. Your draft is still here.";
+      }
+      showToast(err.message || "Could not save this topic's scratchpad.", "error");
+    })
+    .finally(() => scratchpadSaves.delete(topicId));
+  scratchpadSaves.set(topicId, save);
+  await save;
+  if (scratchpadContent.get(topicId) !== content) await saveScratchpadNow(topicId);
+}
+
 async function refreshSegments() {
   try {
     segmentsData = await getSegments(videoId, true);
-    const activeSeg = (segmentsData.segments || []).find((x) => x.hour === segmentsData.locked_hour);
+    const activeSeg = getCurrentSessionSegment(segmentsData);
     applyStrictFocusLock(segmentsData.locked_hour || null, activeSeg);
-    syncActiveSlotToSession(segmentsData.locked_hour || 1, activeSeg);
+    syncActiveSlotToSession(activeSeg?.hour || 1, activeSeg);
     renderSegments();
     updateLectureProgressBar();
   } catch {
     // Non-fatal if video still processing
   }
+}
+
+function startProcessingPolling() {
+  if (processingPollTimer) return;
+  processingPollTimer = window.setInterval(async () => {
+    if (processingPollInFlight) return;
+    processingPollInFlight = true;
+    try {
+      const latestVideo = await getVideo(videoId);
+      currentVideo = latestVideo;
+      if (latestVideo.processing_status === "failed") {
+        window.clearInterval(processingPollTimer);
+        processingPollTimer = null;
+        showToast("Lecture processing failed. Check the video source and retry processing.", "error");
+        return;
+      }
+      if (latestVideo.processing_status !== "ready") return;
+
+      const [topicsRes, transcriptRes, updatedSegments] = await Promise.all([
+        getTopics(videoId),
+        getTranscript(videoId),
+        getSegments(videoId),
+      ]);
+      topics = Array.isArray(topicsRes) ? topicsRes : topicsRes?.items || [];
+      transcriptSegments = transcriptRes?.segments || [];
+      segmentsData = updatedSegments;
+      lockedHour = updatedSegments?.locked_hour ?? null;
+      const activeSeg = getCurrentSessionSegment(updatedSegments);
+      applyStrictFocusLock(lockedHour, activeSeg);
+      syncActiveSlotToSession(activeSeg?.hour || 1, activeSeg);
+      renderTopics();
+      renderSegments();
+      window.clearInterval(processingPollTimer);
+      processingPollTimer = null;
+      if (!topics.length) {
+        showToast("Lecture is processed, but no topics were found in its transcript.", "warning");
+        return;
+      }
+      if (!topics.some((topic) => topic.id === selectedTopicId)) {
+        const savedTopicId = localStorage.getItem(selectedTopicStorageKey());
+        selectedTopicId = topics.some((topic) => topic.id === savedTopicId) ? savedTopicId : topics[0].id;
+      }
+      await selectTopic(selectedTopicId);
+      showToast("Lecture topics and transcript are ready.", "success");
+    } catch (err) {
+      showToast(err.message || "Could not refresh lecture processing status.", "error");
+    } finally {
+      processingPollInFlight = false;
+    }
+  }, 4000);
+}
+
+function getCurrentSessionSegment(data = segmentsData) {
+  const all = data?.segments || [];
+  return all.find((segment) => segment.hour === data?.locked_hour) ||
+    all.find((segment) => !segment.is_completed) ||
+    all[all.length - 1] ||
+    null;
 }
 
 function setupTabs() {
@@ -361,6 +691,7 @@ function setupTabs() {
 async function init() {
   const user = await requireAuth();
   if (!user) return;
+  currentUserId = String(user.id || user.user_id || "current");
   mountAppShell({ activeNav: "videos", pageTitle: "Study Workspace" });
 
   if (!videoId) {
@@ -372,52 +703,35 @@ async function init() {
 
   try {
     // Fire all initial workspace requests in parallel for maximum loading speed
-    const [videoRes, topicsRes, transcriptRes, scratchRes, segsRes] = await Promise.all([
+    const [videoRes, topicsRes, transcriptRes, segsRes] = await Promise.all([
       getVideo(videoId),
       getTopics(videoId).catch(() => []),
       getTranscript(videoId).catch(() => ({ segments: [] })),
-      getScratchpad(videoId).catch(() => ({ content: "" })),
       getSegments(videoId).catch(() => ({ segments: [] })),
     ]);
 
     currentVideo = videoRes;
     document.getElementById("ws-video-title").textContent = currentVideo.title || "Lecture";
 
-    if (currentVideo.processing_status === "queued" || currentVideo.processing_status === "processing" || currentVideo.processing_status === "uploading") {
-      processVideo(videoId).catch(() => {});
+    if (currentVideo.processing_status === "queued" || currentVideo.processing_status === "uploading") {
+      processVideo(videoId).catch((err) => showToast(err.message || "Could not start lecture processing.", "error"));
     }
 
     topics = Array.isArray(topicsRes) ? topicsRes : topicsRes?.items || [];
+    transcriptSegments = transcriptRes?.segments || [];
+    const savedTopicId = localStorage.getItem(selectedTopicStorageKey());
+    if (topics.some((topic) => topic.id === savedTopicId)) selectedTopicId = savedTopicId;
     renderTopics();
 
     segmentsData = segsRes;
-    lockedHour = segsRes?.locked_hour || currentVideo.locked_hour || 1;
-    activeSlot.hour = lockedHour;
-    activeSlot.startSeconds = (lockedHour - 1) * 1800;
-    activeSlot.targetDuration = 1800;
+    lockedHour =
+      segsRes && Object.prototype.hasOwnProperty.call(segsRes, "locked_hour")
+        ? segsRes.locked_hour
+        : currentVideo.locked_hour ?? null;
+    const activeSeg = getCurrentSessionSegment(segsData);
+    applyStrictFocusLock(lockedHour, activeSeg);
+    syncActiveSlotToSession(activeSeg?.hour || 1, activeSeg);
     renderSegments();
-
-    const tSegs = transcriptRes?.segments || [];
-    document.getElementById("transcript-list").innerHTML = tSegs.length
-      ? tSegs
-          .map(
-            (s) => `
-          <div style="padding:0.45rem 0; border-bottom:1px solid var(--border-color); cursor:pointer;" data-seek="${s.start_seconds}">
-            <span class="badge badge-muted">${formatTimestamp(s.start_seconds)}</span>
-            <span style="margin-left:0.5rem;">${escapeHtml(s.text)}</span>
-          </div>`
-          )
-          .join("")
-      : `<p class="text-muted">Transcript not available yet.</p>`;
-
-    document.querySelectorAll("#transcript-list [data-seek]").forEach((el) => {
-      el.addEventListener("click", () => player?.seekTo(Number(el.getAttribute("data-seek"))));
-    });
-
-    const scratchInput = document.getElementById("scratchpad-input");
-    if (scratchInput && scratchRes?.content) {
-      scratchInput.value = scratchRes.content;
-    }
 
     player = new LecturePlayer({
       viewportEl: document.getElementById("player-viewport"),
@@ -427,47 +741,52 @@ async function init() {
       onTimeUpdate: async (t) => {
         document.getElementById("ws-video-time").textContent = formatTimestamp(t);
 
-        // Update 30-minute slot timer & content progress
+        const previousTime = lastObservedTime;
+        lastObservedTime = t;
+        const delta = previousTime !== null && t > previousTime && t - previousTime <= 2.5 ? t - previousTime : 0;
+        const slotStart = activeSlot.startSeconds;
+        const slotEnd = slotStart + activeSlot.targetDuration;
+        if (delta > 0) {
+          const watchedInSlot = Math.max(0, Math.min(t, slotEnd) - Math.max(previousTime, slotStart));
+          if (watchedInSlot > 0) activeSlot.watchedSeconds = Math.min(activeSlot.targetDuration, activeSlot.watchedSeconds + watchedInSlot);
+          const watchedTopic = topics.find(
+            (topic) => t > Number(topic.start_seconds || 0) && t <= Number(topic.end_seconds || 0)
+          );
+          if (watchedTopic) {
+            const watchedInTopic = Math.max(
+              0,
+              Math.min(t, Number(watchedTopic.end_seconds || 0)) -
+                Math.max(previousTime, Number(watchedTopic.start_seconds || 0))
+            );
+            if (watchedInTopic > 0) await recordTopicWatch(watchedTopic, watchedInTopic, t);
+          }
+        }
         updateSlotUI(t);
-
-        // Smart Content Completion: Check if 30 minutes of content was watched
-        const slotEnd = activeSlot.startSeconds + activeSlot.targetDuration;
-        const slotElapsed = Math.max(0, t - activeSlot.startSeconds);
         if (
           !activeSlot.autoCompleteTriggered &&
-          (slotElapsed >= (activeSlot.targetDuration - 2) || t >= (slotEnd - 2))
+          activeSlot.watchedSeconds >= activeSlot.targetDuration - 1
         ) {
           await triggerAutoSlotCompletion(activeSlot.hour);
-        }
-
-        // Auto-mark individual topic as completed when video plays through it
-        const matched = topics.find((x) => t >= (x.start_seconds || 0) && t <= (x.end_seconds || 0));
-        if (matched && t >= ((matched.end_seconds || 0) - 3) && Number(matched.completion_percent || 0) < 100) {
-          matched.completion_percent = 100;
-          renderTopics();
-          try {
-            await updateTopicProgress(matched.id, {
-              watched_seconds: Math.floor((matched.end_seconds || 0) - (matched.start_seconds || 0)),
-              completion_percent: 100,
-              completed_manually: false,
-              last_position_seconds: Math.floor(t),
-            });
-            await refreshSegments();
-          } catch {}
         }
 
         if (Math.abs(t - lastSavedPos) >= 10) {
           lastSavedPos = t;
           try {
             await updateVideoPosition(videoId, t);
-          } catch {}
+          } catch (err) {
+            showToast(err.message || "Could not save your video position.", "error");
+          }
         }
       },
       onBoundClamped: (msg) => showToast(msg, "warning"),
     });
     await player.mount();
-
-    document.getElementById("scratchpad-text").value = scratchRes?.content || "";
+    if (selectedTopicId) await selectTopic(selectedTopicId);
+    if (currentVideo.processing_status === "processing" || currentVideo.processing_status === "queued" || currentVideo.processing_status === "uploading") {
+      startProcessingPolling();
+    } else if (currentVideo.processing_status === "failed") {
+      showToast("Lecture processing failed. Check the video source and retry processing.", "error");
+    }
   } catch (err) {
     showToast(err.message || "Failed to load workspace.", "error");
   }
@@ -490,6 +809,7 @@ async function init() {
     activeSlot.isCustom = true;
     activeSlot.isCompleted = false;
     activeSlot.autoCompleteTriggered = false;
+    activeSlot.watchedSeconds = 0;
 
     const nameEl = document.getElementById("slot-name-label");
     if (nameEl) nameEl.textContent = `Custom 30-Min Slot (from ${formatTimestamp(curT)})`;
@@ -504,60 +824,71 @@ async function init() {
 
   document.getElementById("btn-gen-notes")?.addEventListener("click", async () => {
     const out = document.getElementById("notes-output");
+    const topicId = selectedTopicId;
+    if (!topicId) {
+      out.textContent = "Select a topic first.";
+      return;
+    }
     out.textContent = "Generating grounded notes...";
     try {
-      const res = await generateNotes(videoId, document.getElementById("notes-format").value);
+      const res = await generateTopicNotes(topicId, document.getElementById("notes-format").value);
+      if (topicId !== selectedTopicId) return;
       out.innerHTML = renderSafeMarkdown(res.content || "");
     } catch (err) {
-      out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message || "Unable to generate study notes. Please check connection and try again.")}</div>`;
+      if (topicId === selectedTopicId) {
+        out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message || "Unable to generate study notes. Please check connection and try again.")}</div>`;
+      }
     }
   });
 
   document.getElementById("btn-gen-diagram")?.addEventListener("click", async () => {
     const out = document.getElementById("diagram-output");
-    if (!selectedTopicId) {
+    const topicId = selectedTopicId;
+    if (!topicId) {
       out.textContent = "Select a topic first.";
       return;
     }
     out.textContent = "Generating diagram...";
     try {
-      const res = await generateTopicDiagram(selectedTopicId, {
+      const res = await generateTopicDiagram(topicId, {
         diagram_type: document.getElementById("diagram-type").value,
       });
-      await renderMermaidDiagram(out, res.content || "");
+      if (topicId !== selectedTopicId) return;
+      await renderSelectedDiagram(out, res.content || "", () => topicId === selectedTopicId);
     } catch (err) {
-      out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message || "Unable to generate diagram. Please check connection and try again.")}</div>`;
+      if (topicId === selectedTopicId) {
+        out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message || "Unable to generate diagram. Please check connection and try again.")}</div>`;
+      }
     }
   });
 
   document.getElementById("btn-gen-explain")?.addEventListener("click", async () => {
     const out = document.getElementById("explain-output");
-    if (!selectedTopicId) {
+    const topicId = selectedTopicId;
+    if (!topicId) {
       out.textContent = "Select a topic first.";
       return;
     }
     out.textContent = "Generating explanation...";
     try {
-      const res = await generateTopicExplanation(selectedTopicId, {
+      const res = await generateTopicExplanation(topicId, {
         reading_level: document.getElementById("explain-level").value,
         include_examples: true,
         custom_question: document.getElementById("explain-question").value.trim() || null,
       });
+      if (topicId !== selectedTopicId) return;
       out.innerHTML = renderSafeMarkdown(res.content || "");
     } catch (err) {
-      out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message || "Unable to generate explanation. Please check connection and try again.")}</div>`;
+      if (topicId === selectedTopicId) {
+        out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message || "Unable to generate explanation. Please check connection and try again.")}</div>`;
+      }
     }
   });
 
+  document.getElementById("scratchpad-text")?.addEventListener("input", queueScratchpadSave);
   document.getElementById("btn-save-scratchpad")?.addEventListener("click", async () => {
-    const statusEl = document.getElementById("scratchpad-status");
-    try {
-      await saveScratchpad(videoId, document.getElementById("scratchpad-text").value);
-      statusEl.textContent = "Saved!";
-      showToast("Scratchpad saved.");
-    } catch (err) {
-      statusEl.textContent = err.message || "Save failed.";
-    }
+    await saveScratchpadNow(selectedTopicId);
+    showToast("Topic scratchpad saved.", "success");
   });
 
   document.getElementById("btn-start-quiz")?.addEventListener("click", async () => {
@@ -566,7 +897,11 @@ async function init() {
       return;
     }
     try {
-      const attempt = await generateExam(videoId, 5);
+      if (!selectedTopicId) {
+        showToast("Select a topic before starting its quiz.", "warning");
+        return;
+      }
+      const attempt = await generateExam(videoId, 5, selectedTopicId);
       window.location.href = resolveFrontendUrl(`pages/quiz.html?attempt_id=${encodeURIComponent(attempt.id)}`);
     } catch (err) {
       showToast(err.message || "Could not generate quiz.", "error");

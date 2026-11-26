@@ -144,6 +144,14 @@ CREATE TABLE IF NOT EXISTS topic_progress (
     PRIMARY KEY (user_id, topic_id)
 );
 
+CREATE TABLE IF NOT EXISTS topic_scratchpads (
+    user_id CHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    topic_id CHAR(36) NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+    content TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, topic_id)
+);
+
 CREATE TABLE IF NOT EXISTS study_assets (
     id CHAR(36) PRIMARY KEY,
     video_id CHAR(36) NOT NULL REFERENCES videos(id) ON DELETE CASCADE,

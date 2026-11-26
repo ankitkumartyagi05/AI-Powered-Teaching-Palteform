@@ -54,9 +54,9 @@
     <td width="50%" valign="top">
       <h3>🧠 AI-Assisted Deep Learning</h3>
       <ul>
-        <li><strong>1-Hour Locked Study Blocks:</strong> Prevents lecture fatigue and cognitive overload by segmenting lengthy videos into focused study milestones.</li>
-        <li><strong>Automated AI Notes:</strong> Grounded timestamp-linked explanations powered by <code>Google Gemini 3.8-Flash</code>.</li>
-        <li><strong>Interactive Quizzes:</strong> Auto-generated comprehension checks and conceptual flashcards.</li>
+        <li><strong>Topic-Based Study Workspace:</strong> Topic selection scopes notes, diagrams, Q&amp;A, transcripts, quizzes, and scratchpads to that lecture section.</li>
+        <li><strong>30-Minute Study Sessions:</strong> Transcript-timestamped study blocks track topic completion and unlock subsequent sessions.</li>
+        <li><strong>Grounded AI Study Tools:</strong> Notes, explanations, diagrams, and quizzes use the selected topic's processed transcript through Google Gemini.</li>
       </ul>
     </td>
     <td width="50%" valign="top">
@@ -159,6 +159,7 @@ cp .env.example .env       # macOS / Linux
 
 > [!TIP]
 > Configure the Brevo API key, verified sender and OTP hashing secret in `.env`, as well as `GEMINI_API_KEY`, to use email delivery and AI study features.
+> Topic AI is available only after transcript processing completes. Without a valid Gemini API key, AI requests return a configuration error rather than generated placeholder content.
 
 ### 3️⃣ Set Up Python Environment
 ```bash
@@ -250,7 +251,7 @@ Browse to **`https://localhost:8000`** — Cookies will be automatically secured
 | `OTP_EXPIRE_MINUTES` | `5` | OTP validity duration |
 | `OTP_COOLDOWN_SECONDS` | `60` | Minimum time between OTP sends to an address |
 | `GEMINI_API_KEY` | `...` | Google Gemini API key for lecture comprehension & quiz generation |
-| `GEMINI_MODEL` | `gemini-3.8-flash` | Selected Gemini model |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Selected Gemini model |
 | `COOKIE_SECURE` | `false` | Set to `true` when running over HTTPS |
 | `ENFORCE_HTTPS` | `false` | Automatically redirects all HTTP traffic to HTTPS |
 | `ALLOWED_ORIGINS`| `localhost, 127.0.0.1` | Whitelist of allowed frontend origins for CORS |
@@ -273,7 +274,7 @@ DATABASE_URL=postgresql://postgres.xxx:password@aws-0-ap-southeast-2.pooler.supa
 
 AI_PROVIDER=gemini
 GEMINI_API_KEY=your-gemini-key
-GEMINI_MODEL=gemini-3.8-flash
+GEMINI_MODEL=gemini-2.5-flash
 
 # Brevo Transactional Email API
 BREVO_API_KEY=your-private-brevo-api-key

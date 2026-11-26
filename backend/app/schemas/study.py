@@ -18,6 +18,7 @@ class DiagramRequest(BaseModel):
 
 class ExamGenerateRequest(BaseModel):
     question_count: int = Field(default=5, ge=1, le=20)
+    topic_id: Optional[str] = None
 
 
 class ExamAnswerItem(BaseModel):

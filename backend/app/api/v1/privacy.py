@@ -17,6 +17,7 @@ from app.models.entities import (
     GrievanceTicket,
     Review,
     TopicProgress,
+    TopicScratchpad,
     User,
     Video,
 )
@@ -258,15 +259,42 @@ async def export_my_data(
         {
             "id": v.id,
             "title": v.title,
-            "youtube_url": v.youtube_url,
+            "youtube_url": v.source_url,
             "duration_seconds": v.duration_seconds,
-            "status": v.status,
+            "status": v.processing_status,
             "created_at": v.created_at.isoformat() if v.created_at else None,
         }
         for v in videos
     ]
 
     # 4. Exam attempts
+    progress_rows = (
+        await db.execute(select(TopicProgress).where(TopicProgress.user_id == user.id))
+    ).scalars().all()
+    topic_progress = [
+        {
+            "topic_id": row.topic_id,
+            "watched_seconds": row.watched_seconds,
+            "completion_percent": float(row.completion_percent),
+            "completed_manually": row.completed_manually,
+            "last_position_seconds": row.last_position_seconds,
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        }
+        for row in progress_rows
+    ]
+    scratchpad_rows = (
+        await db.execute(select(TopicScratchpad).where(TopicScratchpad.user_id == user.id))
+    ).scalars().all()
+    topic_scratchpads = [
+        {
+            "topic_id": row.topic_id,
+            "content": row.content,
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        }
+        for row in scratchpad_rows
+    ]
+
+    # 5. Exam attempts
     attempts = (
         await db.execute(select(ExamAttempt).where(ExamAttempt.user_id == user.id))
     ).scalars().all()
@@ -282,7 +310,7 @@ async def export_my_data(
         for a in attempts
     ]
 
-    # 5. Reviews
+    # 6. Reviews
     reviews = (
         await db.execute(select(Review).where(Review.user_id == user.id))
     ).scalars().all()
@@ -297,7 +325,7 @@ async def export_my_data(
         for r in reviews
     ]
 
-    # 6. Feedback submissions
+    # 7. Feedback submissions
     feedback = (
         await db.execute(select(FeedbackSubmission).where(FeedbackSubmission.user_id == user.id))
     ).scalars().all()
@@ -322,6 +350,8 @@ async def export_my_data(
         profile=profile,
         consents=consent_list,
         learning_videos=video_list,
+        topic_progress=topic_progress,
+        topic_scratchpads=topic_scratchpads,
         exam_attempts=attempt_list,
         reviews=review_list,
         feedback_submissions=feedback_list,

@@ -1,5 +1,6 @@
-import json
 import uuid
+import asyncio
+import logging
 from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
@@ -16,6 +17,7 @@ from app.models import (
     StudyAsset,
     Topic,
     TopicProgress,
+    TopicScratchpad,
     Transcript,
     TranscriptSegment,
     User,
@@ -28,15 +30,170 @@ from app.schemas.study import (
     ExplanationRequest,
     NotesRequest,
 )
-from app.schemas.video import TopicProgressUpdateRequest
+from app.schemas.video import ScratchpadUpdateRequest, TopicProgressUpdateRequest
 from app.services.ai_service import (
-    generate_grounded_notes,
-    generate_mermaid_code,
-    generate_quiz_questions,
-    generate_topic_explanation_text,
+    AIConfigurationError,
+    AIProviderError,
+    generate_learning_content,
+    parse_quiz_questions,
 )
 
 router = APIRouter(tags=["study"])
+logger = logging.getLogger(__name__)
+
+
+async def _owned_topic(topic_id: str, user_id: str, db: AsyncSession):
+    topic = (
+        await db.execute(
+            select(Topic)
+            .join(Video, Topic.video_id == Video.id)
+            .where(Topic.id == topic_id, Video.user_id == user_id)
+        )
+    ).scalar_one_or_none()
+    if not topic:
+        raise HTTPException(status_code=404, detail="Topic not found.")
+    return topic
+
+
+async def _owned_topic_context(topic_id: str, user_id: str, db: AsyncSession):
+    topic = await _owned_topic(topic_id, user_id, db)
+    video = (
+        await db.execute(select(Video).where(Video.id == topic.video_id, Video.user_id == user_id))
+    ).scalar_one_or_none()
+    if not video or video.processing_status != "ready":
+        raise HTTPException(status_code=409, detail="Lecture processing must finish before using topic AI.")
+    transcript = (
+        await db.execute(select(Transcript).where(Transcript.video_id == topic.video_id))
+    ).scalar_one_or_none()
+    if not transcript:
+        raise HTTPException(status_code=409, detail="A transcript is not available for this topic yet.")
+    segments = (
+        await db.execute(
+            select(TranscriptSegment)
+            .where(
+                TranscriptSegment.transcript_id == transcript.id,
+                TranscriptSegment.end_seconds > topic.start_seconds,
+                TranscriptSegment.start_seconds < topic.end_seconds,
+            )
+            .order_by(TranscriptSegment.sequence_no)
+        )
+    ).scalars().all()
+    source_text = "\n".join(
+        f"[{float(segment.start_seconds):.1f}s] {segment.text}"
+        for segment in segments
+        if segment.text.strip()
+    )
+    if not source_text:
+        raise HTTPException(status_code=409, detail="No lecture transcript is available for this topic yet.")
+    return topic, source_text
+
+
+async def _generate(instruction: str, topic_title: str, source_text: str) -> str:
+    try:
+        return await asyncio.to_thread(generate_learning_content, instruction, topic_title, source_text)
+    except AIConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except AIProviderError as exc:
+        logger.warning("Topic AI generation failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+def _asset_response(asset: StudyAsset):
+    return {"id": asset.id, "asset_type": asset.asset_type, "content": asset.content}
+
+
+@router.get("/topics/{topic_id}/assets")
+async def list_topic_assets(
+    topic_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    topic = await _owned_topic(topic_id, user.id, db)
+    assets = (
+        await db.execute(
+            select(StudyAsset)
+            .where(
+                StudyAsset.topic_id == topic.id,
+                StudyAsset.video_id == topic.video_id,
+                StudyAsset.user_id == user.id,
+                StudyAsset.asset_type.in_(["notes", "diagram", "explanation"]),
+            )
+            .order_by(StudyAsset.created_at.desc())
+        )
+    ).scalars().all()
+    return [_asset_response(asset) for asset in assets]
+
+
+@router.get("/topics/{topic_id}/scratchpad")
+async def get_topic_scratchpad(
+    topic_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    topic = await _owned_topic(topic_id, user.id, db)
+    row = (
+        await db.execute(
+            select(TopicScratchpad).where(
+                TopicScratchpad.user_id == user.id,
+                TopicScratchpad.topic_id == topic.id,
+            )
+        )
+    ).scalar_one_or_none()
+    return {"topic_id": topic.id, "content": row.content if row else ""}
+
+
+@router.put("/topics/{topic_id}/scratchpad")
+async def save_topic_scratchpad(
+    topic_id: str,
+    payload: ScratchpadUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    topic = await _owned_topic(topic_id, user.id, db)
+    row = (
+        await db.execute(
+            select(TopicScratchpad).where(
+                TopicScratchpad.user_id == user.id,
+                TopicScratchpad.topic_id == topic.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        row = TopicScratchpad(user_id=user.id, topic_id=topic.id, content=payload.content)
+        db.add(row)
+    else:
+        row.content = payload.content
+    await db.commit()
+    return {"topic_id": topic.id, "content": row.content}
+
+
+@router.post("/topics/{topic_id}/notes")
+async def generate_topic_notes(
+    topic_id: str,
+    payload: NotesRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    topic, source_text = await _owned_topic_context(topic_id, user.id, db)
+    format_names = {"structured": "detailed structured study notes", "bullet": "concise bullet-point notes", "cornell": "Cornell notes with cues, detailed notes, and a summary"}
+    content = await _generate(
+        f"Create {format_names[payload.format_type]} using only the lecture source.",
+        topic.title,
+        source_text,
+    )
+    asset = StudyAsset(
+        video_id=topic.video_id,
+        topic_id=topic.id,
+        user_id=user.id,
+        asset_type="notes",
+        content=content,
+        model_name="gemini",
+        source_segment_ids=topic.evidence_segment_ids,
+    )
+    db.add(asset)
+    await db.commit()
+    await db.refresh(asset)
+    return _asset_response(asset)
 
 
 @router.put("/topics/{topic_id}/progress")
@@ -46,20 +203,26 @@ async def update_topic_progress(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    topic = (await db.execute(select(Topic).where(Topic.id == topic_id))).scalar_one_or_none()
-    if not topic:
-        raise HTTPException(status_code=404, detail="Topic not found.")
+    topic = await _owned_topic(topic_id, user.id, db)
     prog = (
         await db.execute(
             select(TopicProgress).where(TopicProgress.user_id == user.id, TopicProgress.topic_id == topic_id)
         )
     ).scalar_one_or_none()
     if not prog:
-        prog = TopicProgress(user_id=user.id, topic_id=topic_id)
+        prog = TopicProgress(
+            user_id=user.id,
+            topic_id=topic_id,
+            watched_seconds=0,
+            completion_percent=0,
+            completed_manually=False,
+            last_position_seconds=0,
+        )
         db.add(prog)
-    prog.watched_seconds = payload.watched_seconds
-    prog.completion_percent = payload.completion_percent
-    prog.completed_manually = payload.completed_manually
+    was_completed = float(prog.completion_percent or 0) >= 99.9
+    prog.watched_seconds = max(prog.watched_seconds, payload.watched_seconds)
+    prog.completion_percent = max(float(prog.completion_percent or 0), payload.completion_percent)
+    prog.completed_manually = prog.completed_manually or (payload.completed_manually and not was_completed)
     prog.last_position_seconds = payload.last_position_seconds
     await db.commit()
     return {"topic_id": topic_id, "completion_percent": float(prog.completion_percent)}
@@ -72,11 +235,12 @@ async def explain_topic(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    topic = (await db.execute(select(Topic).where(Topic.id == topic_id))).scalar_one_or_none()
-    if not topic:
-        raise HTTPException(status_code=404, detail="Topic not found.")
-    content = generate_topic_explanation_text(
-        topic.title, [topic.summary or ""], payload.reading_level, payload.custom_question or ""
+    topic, source_text = await _owned_topic_context(topic_id, user.id, db)
+    question = f" Answer this learner question if supported by the source: {payload.custom_question}" if payload.custom_question else ""
+    content = await _generate(
+        f"Explain this topic at a {payload.reading_level} reading level, using relevant examples from the source.{question}",
+        topic.title,
+        source_text,
     )
     asset = StudyAsset(
         video_id=topic.video_id,
@@ -84,7 +248,7 @@ async def explain_topic(
         user_id=user.id,
         asset_type="explanation",
         content=content,
-        model_name="pathzeo-grounded",
+        model_name="gemini",
         source_segment_ids=topic.evidence_segment_ids,
     )
     db.add(asset)
@@ -100,17 +264,19 @@ async def diagram_topic(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    topic = (await db.execute(select(Topic).where(Topic.id == topic_id))).scalar_one_or_none()
-    if not topic:
-        raise HTTPException(status_code=404, detail="Topic not found.")
-    code = generate_mermaid_code(topic.title, payload.diagram_type)
+    topic, source_text = await _owned_topic_context(topic_id, user.id, db)
+    code = await _generate(
+        f"Create a valid Mermaid {payload.diagram_type} diagram that visually explains the key ideas and relationships. Return only Mermaid source code, without fences.",
+        topic.title,
+        source_text,
+    )
     asset = StudyAsset(
         video_id=topic.video_id,
         topic_id=topic.id,
         user_id=user.id,
         asset_type="diagram",
         content=code,
-        model_name="pathzeo-mermaid",
+        model_name="gemini",
         source_segment_ids=topic.evidence_segment_ids,
     )
     db.add(asset)
@@ -132,23 +298,31 @@ async def generate_notes(
     if not video:
         raise HTTPException(status_code=404, detail="Video not found.")
     tr = (await db.execute(select(Transcript).where(Transcript.video_id == video.id))).scalar_one_or_none()
-    lines = []
-    seg_ids = []
-    if tr:
-        segs = (
-            await db.execute(
-                select(TranscriptSegment).where(TranscriptSegment.transcript_id == tr.id).order_by(TranscriptSegment.sequence_no)
-            )
-        ).scalars().all()
-        lines = [s.text for s in segs]
-        seg_ids = [s.id for s in segs]
-    content = generate_grounded_notes(video.title, lines, payload.format_type)
+    if not tr:
+        raise HTTPException(status_code=409, detail="A lecture transcript is not available yet.")
+    segs = (
+        await db.execute(
+            select(TranscriptSegment)
+            .where(TranscriptSegment.transcript_id == tr.id)
+            .order_by(TranscriptSegment.sequence_no)
+        )
+    ).scalars().all()
+    lines = [s.text for s in segs if s.text.strip()]
+    if not lines:
+        raise HTTPException(status_code=409, detail="A lecture transcript is not available yet.")
+    format_names = {"structured": "detailed structured study notes", "bullet": "concise bullet-point notes", "cornell": "Cornell notes with cues, detailed notes, and a summary"}
+    content = await _generate(
+        f"Create {format_names[payload.format_type]} using only the lecture source.",
+        video.title,
+        "\n".join(lines),
+    )
+    seg_ids = [s.id for s in segs]
     asset = StudyAsset(
         video_id=video.id,
         user_id=user.id,
         asset_type="notes",
         content=content,
-        model_name="pathzeo-notes",
+        model_name="gemini",
         source_segment_ids=seg_ids,
     )
     db.add(asset)
@@ -192,12 +366,47 @@ async def generate_exam(
     ).scalar_one_or_none()
     if not video:
         raise HTTPException(status_code=404, detail="Video not found.")
-    topics = (await db.execute(select(Topic).where(Topic.video_id == video.id))).scalars().all()
-    q_specs = generate_quiz_questions(
-        video.title,
-        [{"id": t.id, "title": t.title, "summary": t.summary} for t in topics],
-        payload.question_count,
+    topic_id = None
+    if payload.topic_id:
+        topic, source_text = await _owned_topic_context(payload.topic_id, user.id, db)
+        if topic.video_id != video.id:
+            raise HTTPException(status_code=404, detail="Topic not found.")
+        topic_id = topic.id
+        title = topic.title
+    else:
+        if video.processing_status != "ready":
+            raise HTTPException(status_code=409, detail="Lecture processing must finish before generating a quiz.")
+        transcript = (
+            await db.execute(select(Transcript).where(Transcript.video_id == video.id))
+        ).scalar_one_or_none()
+        if not transcript:
+            raise HTTPException(status_code=409, detail="A lecture transcript is not available yet.")
+        segments = (
+            await db.execute(
+                select(TranscriptSegment)
+                .where(TranscriptSegment.transcript_id == transcript.id)
+                .order_by(TranscriptSegment.sequence_no)
+            )
+        ).scalars().all()
+        source_text = "\n".join(segment.text for segment in segments if segment.text.strip())
+        if not source_text:
+            raise HTTPException(status_code=409, detail="A lecture transcript is not available yet.")
+        title = video.title
+
+    raw_questions = await _generate(
+        (
+            f"Create exactly {payload.question_count} multiple-choice questions based only on this lecture section. "
+            'Return JSON with shape {"questions":[{"question_text":"...","explanation":"...","options":[{"text":"...","is_correct":true}]}]}. '
+            "Each question must have four options and exactly one correct answer."
+        ),
+        title,
+        source_text,
     )
+    try:
+        q_specs = parse_quiz_questions(raw_questions, payload.question_count)
+    except AIProviderError as exc:
+        logger.warning("Quiz generation returned an invalid response: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     attempt_id = str(uuid.uuid4())
     attempt = ExamAttempt(id=attempt_id, user_id=user.id, video_id=video.id, total_questions=len(q_specs))
@@ -212,7 +421,7 @@ async def generate_exam(
         q = Question(
             id=q_id,
             video_id=video.id,
-            topic_id=spec.get("topic_id"),
+            topic_id=topic_id,
             question_text=spec["question_text"],
             explanation=spec["explanation"],
             source_segment_ids=[],

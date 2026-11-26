@@ -97,7 +97,10 @@ CREATE TABLE IF NOT EXISTS processing_jobs (
     attempt_count SMALLINT NOT NULL DEFAULT 0,
     error_code VARCHAR(80),
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_job_status CHECK (
+        status IN ('queued', 'running', 'retrying', 'succeeded', 'failed', 'cancelled')
+    )
 );
 
 CREATE TABLE IF NOT EXISTS transcripts (

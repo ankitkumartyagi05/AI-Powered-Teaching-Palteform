@@ -161,7 +161,7 @@ async def _process_video(
 
     video.processing_status = "processing"
     if job:
-        job.status = "processing"
+        job.status = "running"
         job.stage = "transcribing"
         job.progress_percent = 20
     await db.commit()
@@ -417,9 +417,9 @@ async def add_youtube_video(
         video_id=video.id,
         user_id=user.id,
         job_type="youtube_ingest",
-        status="processing",
-        stage="transcribing",
-        progress_percent=20,
+        status="queued",
+        stage="queued",
+        progress_percent=0,
         idempotency_key=f"yt-{video.id}-{uuid.uuid4().hex[:8]}",
     )
     db.add(job)
@@ -572,9 +572,9 @@ async def complete_upload(
         video_id=video.id,
         user_id=user.id,
         job_type="upload_ingest",
-        status="processing",
-        stage="transcribing",
-        progress_percent=20,
+        status="queued",
+        stage="queued",
+        progress_percent=0,
         idempotency_key=f"up-{video.id}-{uuid.uuid4().hex[:8]}",
     )
     db.add(job)

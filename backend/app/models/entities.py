@@ -6,6 +6,7 @@ from uuid import UUID as PyUUID
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -215,6 +216,12 @@ class Video(Base):
 
 class ProcessingJob(Base):
     __tablename__ = "processing_jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'running', 'retrying', 'succeeded', 'failed', 'cancelled')",
+            name="chk_job_status",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
     video_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False, index=True)

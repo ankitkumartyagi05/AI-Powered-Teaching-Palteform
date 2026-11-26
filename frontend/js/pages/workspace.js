@@ -349,7 +349,10 @@ function renderSegments() {
 function renderTopics() {
   const host = document.getElementById("topics-list");
   if (!topics.length) {
-    host.innerHTML = `<p class="text-muted">No topics extracted yet.</p>`;
+    const processing = ["queued", "uploading", "processing"].includes(currentVideo?.processing_status);
+    host.innerHTML = processing
+      ? `<div class="alert alert-info"><span class="status-pulse-dot"></span> ✨ Turning your lecture into bite-size topics… <div style="font-size:0.8rem; margin-top:0.35rem;">Quick brain break: try to predict the next idea before it appears.</div></div>`
+      : `<p class="text-muted">${currentVideo?.processing_status === "failed" ? "Processing failed. Check the source and try again." : currentVideo?.processing_status === "unavailable" ? "The source link is unavailable; its lecture and study data were deleted." : "No topics extracted yet."}</p>`;
     updateLectureProgressBar();
     return;
   }
@@ -659,11 +662,24 @@ function startProcessingPolling() {
       await selectTopic(selectedTopicId);
       showToast("Lecture topics and transcript are ready.", "success");
     } catch (err) {
+      if (err.status === 404) {
+        window.clearInterval(processingPollTimer);
+        processingPollTimer = null;
+        hostUnavailable();
+        showToast("The source link is unavailable; its lecture and study data were deleted.", "warning");
+        return;
+      }
       showToast(err.message || "Could not refresh lecture processing status.", "error");
     } finally {
       processingPollInFlight = false;
     }
   }, 4000);
+}
+
+function hostUnavailable() {
+  currentVideo = { processing_status: "unavailable" };
+  topics = [];
+  renderTopics();
 }
 
 function getCurrentSessionSegment(data = segmentsData) {

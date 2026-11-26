@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlparse
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -32,7 +32,11 @@ from app.schemas.video import (
 )
 import time
 from app.services.segment_service import build_segments_payload
-from app.services.transcription_service import transcribe_uploaded_video, transcribe_youtube
+from app.services.transcription_service import (
+    YouTubeVideoUnavailable,
+    transcribe_uploaded_video,
+    transcribe_youtube,
+)
 
 router = APIRouter(tags=["videos"])
 
@@ -175,6 +179,12 @@ async def _process_video(
             job.progress_percent = 100
             job.attempt_count += 1
         await db.commit()
+    except YouTubeVideoUnavailable:
+        await db.execute(delete(ProcessingJob).where(ProcessingJob.video_id == video.id))
+        await db.delete(video)
+        await db.commit()
+        invalidate_dashboard_cache(user_id)
+        return
     except Exception as exc:
         video.processing_status = "failed"
         if job:

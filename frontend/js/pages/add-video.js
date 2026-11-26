@@ -83,8 +83,11 @@ async function pollJob(jobId, videoId, videoTitle) {
         showAlert(`Processing failed: ${job.error_code || "unknown error"}`, "danger");
         return;
       }
-    } catch {
-      // Keep polling briefly
+    } catch (err) {
+      if (err.status === 404) {
+        showAlert("The source is unavailable, so its lecture and study data were deleted.", "warning");
+        return;
+      }
     }
     await new Promise((r) => setTimeout(r, 1200));
   }

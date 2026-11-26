@@ -6,6 +6,10 @@ from typing import Dict, List, Optional
 import httpx
 
 
+class YouTubeVideoUnavailable(RuntimeError):
+    pass
+
+
 def youtube_video_id(source_url: str) -> Optional[str]:
     from urllib.parse import parse_qs, urlparse
 
@@ -20,14 +24,18 @@ def youtube_video_id(source_url: str) -> Optional[str]:
 def _fetch_youtube_segments(video_id: str) -> List[Dict]:
     try:
         from youtube_transcript_api import YouTubeTranscriptApi
+        from youtube_transcript_api._errors import VideoUnavailable
     except ImportError as exc:
         raise RuntimeError("YouTube transcription dependency is not installed.") from exc
 
     try:
         api = YouTubeTranscriptApi()
-        entries = api.fetch(video_id, languages=["en", "hi"])
-    except (AttributeError, TypeError):
-        entries = YouTubeTranscriptApi().get_transcript(video_id, languages=["en", "hi"])
+        try:
+            entries = api.fetch(video_id, languages=["en", "hi"])
+        except (AttributeError, TypeError):
+            entries = YouTubeTranscriptApi().get_transcript(video_id, languages=["en", "hi"])
+    except VideoUnavailable as exc:
+        raise YouTubeVideoUnavailable("YouTube video is unavailable.") from exc
     except Exception as exc:
         raise RuntimeError(f"YouTube transcript unavailable: {exc}") from exc
 

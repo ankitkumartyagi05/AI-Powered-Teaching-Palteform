@@ -358,3 +358,21 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
         json={"hour": 3},
     )
     assert skip_ahead.status_code == 409
+
+    from app.services.transcription_service import YouTubeVideoUnavailable
+
+    async def unavailable_video(_source_url):
+        raise YouTubeVideoUnavailable("YouTube video is unavailable.")
+
+    monkeypatch.setattr("app.api.v1.videos.transcribe_youtube", unavailable_video)
+    unavailable = client.post(
+        "/api/v1/videos/youtube",
+        headers=headers,
+        json={"url": "https://www.youtube.com/watch?v=removed-video"},
+    )
+    assert unavailable.status_code == 201
+    unavailable_video_id = unavailable.json()["video"]["id"]
+    unavailable_job_id = unavailable.json()["job_id"]
+
+    assert client.get(f"/api/v1/videos/{unavailable_video_id}", headers=headers).status_code == 404
+    assert client.get(f"/api/v1/jobs/{unavailable_job_id}", headers=headers).status_code == 404

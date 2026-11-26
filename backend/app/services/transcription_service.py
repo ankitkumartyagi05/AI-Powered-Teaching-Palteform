@@ -1,7 +1,10 @@
 import asyncio
+import math
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -10,15 +13,117 @@ class YouTubeVideoUnavailable(RuntimeError):
     pass
 
 
-def youtube_video_id(source_url: str) -> Optional[str]:
-    from urllib.parse import parse_qs, urlparse
+YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
 
+
+def _is_youtube_host(host: Optional[str]) -> bool:
+    return bool(host and host.lower().rstrip(".") in YOUTUBE_HOSTS)
+
+
+def youtube_video_id(source_url: str) -> Optional[str]:
     parsed = urlparse(source_url)
-    if "youtu.be" in parsed.netloc:
+    if not _is_youtube_host(parsed.hostname):
+        return None
+    if parsed.hostname and parsed.hostname.lower().rstrip(".") == "youtu.be":
         return parsed.path.strip("/").split("/")[0] or None
-    if "youtube" in parsed.netloc:
-        return parse_qs(parsed.query).get("v", [None])[0]
+    video_id = parse_qs(parsed.query).get("v", [None])[0]
+    if video_id:
+        return video_id
+    parts = parsed.path.strip("/").split("/")
+    if len(parts) == 2 and parts[0] in {"embed", "shorts", "live"}:
+        return parts[1] or None
     return None
+
+
+def _fetch_youtube_video_info(source_url: str) -> Dict:
+    try:
+        from yt_dlp import YoutubeDL
+    except ImportError as exc:
+        raise RuntimeError("YouTube import dependency is not installed.") from exc
+
+    options = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "noplaylist": True,
+    }
+    try:
+        with YoutubeDL(options) as youtube_dl:
+            info = youtube_dl.extract_info(source_url, download=False)
+    except Exception as exc:
+        raise RuntimeError(f"Could not read YouTube video details: {exc}") from exc
+
+    return {
+        "title": str(info.get("title") or "").strip(),
+        "duration_seconds": math.ceil(float(info["duration"])) if info.get("duration") else None,
+    }
+
+
+async def fetch_youtube_video_info(source_url: str) -> Dict:
+    return await asyncio.to_thread(_fetch_youtube_video_info, source_url)
+
+
+def _fetch_youtube_playlist(source_url: str, max_videos: int) -> Dict:
+    try:
+        from yt_dlp import YoutubeDL
+    except ImportError as exc:
+        raise RuntimeError("YouTube import dependency is not installed.") from exc
+
+    options = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "extract_flat": "in_playlist",
+        "ignoreerrors": True,
+        "playlistend": max_videos,
+    }
+    try:
+        with YoutubeDL(options) as youtube_dl:
+            info = youtube_dl.extract_info(source_url, download=False)
+    except Exception as exc:
+        raise RuntimeError(f"Could not read YouTube playlist: {exc}") from exc
+
+    videos = []
+    for entry in info.get("entries") or []:
+        if not entry or not entry.get("id"):
+            continue
+        videos.append({
+            "id": str(entry["id"]),
+            "title": str(entry.get("title") or f"YouTube Lecture ({entry['id']})"),
+            "duration_seconds": math.ceil(float(entry["duration"])) if entry.get("duration") else None,
+        })
+    if not videos:
+        raise RuntimeError("The playlist contains no available videos.")
+    return {"title": str(info.get("title") or "YouTube Playlist"), "videos": videos}
+
+
+async def fetch_youtube_playlist(source_url: str, max_videos: int) -> Dict:
+    return await asyncio.to_thread(_fetch_youtube_playlist, source_url, max_videos)
+
+
+def probe_video_duration(video_path: Path) -> Optional[int]:
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(video_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if result.returncode != 0:
+        raise RuntimeError("Could not read uploaded video duration.")
+    try:
+        duration = float(result.stdout.strip())
+    except ValueError as exc:
+        raise RuntimeError("Could not read uploaded video duration.") from exc
+    return math.ceil(duration) if math.isfinite(duration) and duration > 0 else None
 
 
 def _fetch_youtube_segments(video_id: str) -> List[Dict]:

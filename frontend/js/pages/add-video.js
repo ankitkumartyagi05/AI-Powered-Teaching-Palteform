@@ -19,6 +19,14 @@ function showAlert(msg, type = "info") {
   el.classList.remove("hidden");
 }
 
+function setButtonLoading(button, isLoading, label) {
+  if (!button) return;
+  button.disabled = isLoading;
+  button.classList.toggle("is-loading", isLoading);
+  button.setAttribute("aria-busy", String(isLoading));
+  if (label) button.textContent = label;
+}
+
 function showSuccessCard({ title, videoId, count, isPlaylist = false }) {
   const card = document.getElementById("import-success-card");
   if (!card) return;
@@ -34,7 +42,7 @@ function showSuccessCard({ title, videoId, count, isPlaylist = false }) {
   if (isPlaylist) {
     if (titleEl) titleEl.textContent = `🎉 Playlist Imported: ${title || "Course Playlist"}`;
     if (descEl) {
-      descEl.textContent = `${count || "All"} lectures have been imported. All topics and focus segments are ready! You can view them on your Dashboard or jump into the workspace right now.`;
+      descEl.textContent = `${count || "All"} lectures have been imported and processing has started. Topics and focus sessions will appear as each lecture finishes.`;
     }
   } else {
     if (titleEl) titleEl.textContent = `🎉 Lecture Ready: ${title || "Lecture"}`;
@@ -102,8 +110,7 @@ async function init() {
   document.getElementById("yt-single-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = document.getElementById("yt-single-btn");
-    btn.disabled = true;
-    btn.textContent = "Importing...";
+    setButtonLoading(btn, true, "Importing...");
     try {
       const urlInput = document.getElementById("yt-url");
       const url = urlInput.value.trim();
@@ -120,16 +127,14 @@ async function init() {
     } catch (err) {
       showAlert(err.message || "Failed to import YouTube video.", "danger");
     } finally {
-      btn.disabled = false;
-      btn.textContent = "Import & Process";
+      setButtonLoading(btn, false, "Import & Process");
     }
   });
 
   document.getElementById("yt-playlist-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = document.getElementById("yt-pl-btn");
-    btn.disabled = true;
-    btn.textContent = "Importing Playlist...";
+    setButtonLoading(btn, true, "Importing Playlist...");
     try {
       const maxRaw = document.getElementById("yt-pl-max").value.trim();
       const res = await addYoutubePlaylist({
@@ -149,8 +154,7 @@ async function init() {
     } catch (err) {
       showAlert(err.message || "Failed to import playlist.", "danger");
     } finally {
-      btn.disabled = false;
-      btn.textContent = "Import Playlist";
+      setButtonLoading(btn, false, "Import Playlist");
     }
   });
 
@@ -159,8 +163,7 @@ async function init() {
     const file = document.getElementById("upload-file").files?.[0];
     if (!file) return;
     const btn = document.getElementById("upload-btn");
-    btn.disabled = true;
-    btn.textContent = "Uploading...";
+    setButtonLoading(btn, true, "Uploading...");
     try {
       const initRes = await initiateUpload({
         filename: file.name,
@@ -168,7 +171,7 @@ async function init() {
         size_bytes: file.size,
         temporary_storage_consent: document.getElementById("upload-consent").checked,
       });
-      btn.textContent = "Processing...";
+      setButtonLoading(btn, true, "Processing...");
       await uploadDirectFile(initRes.object_key, file);
       const job = await completeUpload(initRes.video_id, initRes.object_key);
       showAlert("Upload complete! Processing started.", "success");
@@ -176,8 +179,7 @@ async function init() {
     } catch (err) {
       showAlert(err.message || "Upload failed.", "danger");
     } finally {
-      btn.disabled = false;
-      btn.textContent = "Upload & Process";
+      setButtonLoading(btn, false, "Upload & Process");
     }
   });
 }

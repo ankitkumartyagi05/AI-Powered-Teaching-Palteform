@@ -188,6 +188,14 @@ def test_auth_dob_minor_validation_and_reset(client: TestClient):
 
 def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     async def transcribe_test_video(_source_url):
+        if "shortclipid" in _source_url:
+            return [{
+                "sequence_no": 0,
+                "start_seconds": 0,
+                "end_seconds": 90,
+                "text": "A short lecture segment.",
+                "confidence": 1,
+            }]
         return [
             {
                 "sequence_no": 0,
@@ -238,6 +246,22 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
         return f"# {title}\n\n{source_text}"
 
     monkeypatch.setattr("app.api.v1.videos.transcribe_youtube", transcribe_test_video)
+
+    async def no_youtube_metadata(_source_url):
+        return {}
+
+    monkeypatch.setattr("app.api.v1.videos.fetch_youtube_video_info", no_youtube_metadata)
+
+    async def fake_playlist(_source_url, _max_videos):
+        return {
+            "title": "Test Playlist",
+            "videos": [
+                {"id": "abcdefghijk", "title": "Playlist Lecture 1", "duration_seconds": 5400},
+                {"id": "lmnopqrstuv", "title": "Playlist Lecture 2", "duration_seconds": 3600},
+            ],
+        }
+
+    monkeypatch.setattr("app.api.v1.videos.fetch_youtube_playlist", fake_playlist)
     monkeypatch.setattr("app.api.v1.study.generate_learning_content", fake_ai)
     login = client.post(
         "/api/v1/auth/login",
@@ -253,6 +277,54 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     )
     assert yt.status_code == 201
     video_id = yt.json()["video"]["id"]
+
+    invalid_host = client.post(
+        "/api/v1/videos/youtube",
+        headers=headers,
+        json={"url": "https://youtube.com.evil/watch?v=dQw4w9WgXcQ"},
+    )
+    assert invalid_host.status_code == 422
+
+    playlist = client.post(
+        "/api/v1/videos/youtube/playlist",
+        headers=headers,
+        json={
+            "url": "https://www.youtube.com/playlist?list=PLabcdefghijk",
+            "max_videos": 2,
+            "course_prefix": "CS101",
+        },
+    )
+    assert playlist.status_code == 201
+    assert playlist.json()["playlist_title"] == "Test Playlist"
+    assert playlist.json()["imported_count"] == 2
+    imported = playlist.json()["items"]
+    assert imported[0]["title"] == "CS101 - Playlist Lecture 1"
+    assert imported[0]["duration_seconds"] == 5400
+    assert all(
+        client.get(f"/api/v1/videos/{item['id']}", headers=headers).json()["processing_status"] == "ready"
+        for item in imported
+    )
+
+    short_video = client.post(
+        "/api/v1/videos/youtube",
+        headers=headers,
+        json={"url": "https://youtu.be/shortclipid"},
+    )
+    assert short_video.status_code == 201
+    short_video_id = short_video.json()["video"]["id"]
+    short_video_data = client.get(f"/api/v1/videos/{short_video_id}", headers=headers).json()
+    assert short_video_data["duration_seconds"] == 90
+    short_segments = client.get(
+        f"/api/v1/videos/{short_video_id}/segments", headers=headers
+    ).json()["segments"]
+    assert len(short_segments) == 1
+    assert short_segments[0]["end_seconds"] == 90
+    saved_position = client.put(
+        f"/api/v1/videos/{short_video_id}/position",
+        headers=headers,
+        json={"position_seconds": 120},
+    )
+    assert saved_position.json()["last_position_seconds"] == 90
 
     segs = client.get(f"/api/v1/videos/{video_id}/segments", headers=headers)
     assert segs.status_code == 200
@@ -368,7 +440,7 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     unavailable = client.post(
         "/api/v1/videos/youtube",
         headers=headers,
-        json={"url": "https://www.youtube.com/watch?v=removed-video"},
+        json={"url": "https://www.youtube.com/watch?v=removedvid1"},
     )
     assert unavailable.status_code == 201
     unavailable_video_id = unavailable.json()["video"]["id"]

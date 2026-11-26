@@ -113,7 +113,7 @@
 | **Authentication** | 🟢 Complete | Multi-tenant auth with JWT, HttpOnly cookies, token rotation, and TOTP 2FA. |
 | **Email Verification & Recovery** | 🟢 Complete | Brevo Transactional Email API with persisted, single-use OTPs. |
 | **Guardian Gate** | 🟢 Complete | DOB calendar widget dynamically checks age; enforces guardian details for &lt;18. |
-| **Video Processing** | 🟢 Complete | Ingestion pipeline with YouTube transcripts, Whisper, and chunked study topics. |
+| **Video Processing** | 🟢 Complete | Single-video and playlist imports, YouTube transcripts, Whisper, and duration-aware study sessions. |
 | **AI Study Assets** | 🟢 Complete | Structured study notes, key concept diagrams, and targeted exam questions. |
 | **Platform Messaging** | 🟢 Complete | Community forum, student reviews, feedback loops, and announcements. |
 

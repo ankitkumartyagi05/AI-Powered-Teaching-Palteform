@@ -24,6 +24,31 @@
   cursor: not-allowed;
 }
 
+.btn.is-loading {
+  cursor: wait;
+}
+
+.btn.is-loading::before {
+  content: "";
+  width: 0.9em;
+  height: 0.9em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: buttonSpinner 0.7s linear infinite;
+}
+
+@keyframes buttonSpinner {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn.is-loading::before {
+    animation: none;
+    border-right-color: currentColor;
+  }
+}
+
 .btn-primary {
   background: var(--color-accent);
   color: #ffffff;

@@ -15,6 +15,7 @@ function ensureYouTubeApi() {
       const tag = document.createElement("script");
       tag.src = "https://www.youtube.com/iframe_api";
       tag.async = true;
+      tag.onerror = () => reject(new Error("Could not load the YouTube player."));
       document.head.appendChild(tag);
     });
   }
@@ -22,18 +23,30 @@ function ensureYouTubeApi() {
 }
 
 export class LecturePlayer {
-  constructor({ viewportEl, video, startSeconds = 0, playbackRate = 1.0, onTimeUpdate, onBoundClamped }) {
+  constructor({ viewportEl, video, startSeconds = 0, playbackRate = 1.0, onTimeUpdate, onDurationChange, onBoundClamped }) {
     this.viewportEl = viewportEl;
     this.video = video;
     this.startSeconds = Math.max(0, Number(startSeconds) || 0);
     this.playbackRate = Number(playbackRate) || 1.0;
     this.onTimeUpdate = onTimeUpdate;
+    this.onDurationChange = onDurationChange;
     this.onBoundClamped = onBoundClamped;
     this.minBound = 0;
     this.maxBound = null;
     this.htmlVideo = null;
     this.ytPlayer = null;
     this.pollTimer = null;
+    this.lastReportedDuration = 0;
+    this.isReady = false;
+    this.pendingSeek = null;
+  }
+
+  notifyDuration() {
+    const duration = this.getDuration();
+    if (duration > 0 && duration !== this.lastReportedDuration) {
+      this.lastReportedDuration = duration;
+      this.onDurationChange?.(duration);
+    }
   }
 
   setBounds(minSeconds, maxSeconds) {
@@ -84,8 +97,15 @@ export class LecturePlayer {
     this.htmlVideo.src = src;
     this.htmlVideo.playbackRate = this.playbackRate;
     this.htmlVideo.addEventListener("loadedmetadata", () => {
+      const duration = this.getDuration();
+      this.notifyDuration();
+      this.isReady = true;
       if (this.startSeconds > 0) {
-        this.htmlVideo.currentTime = this.startSeconds;
+        this.htmlVideo.currentTime = Math.min(this.startSeconds, duration || this.startSeconds);
+      }
+      if (this.pendingSeek !== null) {
+        this.seekTo(this.pendingSeek);
+        this.pendingSeek = null;
       }
       this.htmlVideo.playbackRate = this.playbackRate;
     });
@@ -109,6 +129,12 @@ export class LecturePlayer {
         },
         events: {
           onReady: () => {
+            this.notifyDuration();
+            this.isReady = true;
+            if (this.pendingSeek !== null) {
+              this.seekTo(this.pendingSeek);
+              this.pendingSeek = null;
+            }
             if (this.ytPlayer && typeof this.ytPlayer.setPlaybackRate === "function") {
               try {
                 this.ytPlayer.setPlaybackRate(this.playbackRate);
@@ -116,6 +142,7 @@ export class LecturePlayer {
             }
             this.pollTimer = window.setInterval(() => {
               if (!this.ytPlayer || typeof this.ytPlayer.getCurrentTime !== "function") return;
+              this.notifyDuration();
               const t = this.ytPlayer.getCurrentTime() || 0;
               this.enforceBounds(t);
               if (this.onTimeUpdate) this.onTimeUpdate(t);
@@ -129,10 +156,13 @@ export class LecturePlayer {
   }
 
   enforceBounds(currentTime) {
-    if (this.maxBound !== null && currentTime > this.maxBound + 1.5) {
-      this.seekTo(this.maxBound);
+    const upperBound = this.maxBound !== null
+      ? Math.min(this.maxBound, this.getDuration() || this.maxBound)
+      : null;
+    if (upperBound !== null && currentTime > upperBound + 1.5) {
+      this.seekTo(upperBound);
       if (this.onBoundClamped) {
-        this.onBoundClamped(`Locked to current session (ends at ${formatTimestamp(this.maxBound)}).`);
+        this.onBoundClamped(`Locked to current session (ends at ${formatTimestamp(upperBound)}).`);
       }
     } else if (currentTime < this.minBound - 1.5) {
       this.seekTo(this.minBound);
@@ -140,11 +170,20 @@ export class LecturePlayer {
   }
 
   seekTo(seconds) {
-    const target = Math.max(this.minBound, this.maxBound !== null ? Math.min(seconds, this.maxBound) : seconds);
+    const upperBound = this.maxBound !== null
+      ? Math.min(this.maxBound, this.getDuration() || this.maxBound)
+      : this.getDuration() || null;
+    const target = Math.max(
+      this.minBound,
+      upperBound !== null ? Math.min(seconds, upperBound) : seconds,
+    );
     if (this.htmlVideo) {
       this.htmlVideo.currentTime = target;
     } else if (this.ytPlayer && typeof this.ytPlayer.seekTo === "function") {
-      this.ytPlayer.seekTo(target, true);
+      if (this.isReady) this.ytPlayer.seekTo(target, true);
+      else this.pendingSeek = target;
+    } else {
+      this.pendingSeek = target;
     }
   }
 
@@ -154,6 +193,14 @@ export class LecturePlayer {
       return this.ytPlayer.getCurrentTime() || 0;
     }
     return this.startSeconds;
+  }
+
+  getDuration() {
+    if (this.htmlVideo && Number.isFinite(this.htmlVideo.duration)) return this.htmlVideo.duration;
+    if (this.ytPlayer && typeof this.ytPlayer.getDuration === "function") {
+      return Number(this.ytPlayer.getDuration()) || 0;
+    }
+    return Number(this.video.duration_seconds) || 0;
   }
 
   requestFullscreen() {
@@ -173,5 +220,7 @@ export class LecturePlayer {
     }
     this.ytPlayer = null;
     this.htmlVideo = null;
+    this.isReady = false;
+    this.pendingSeek = null;
   }
 }

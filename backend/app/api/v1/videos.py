@@ -1,3 +1,6 @@
+import asyncio
+import math
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -34,8 +37,12 @@ import time
 from app.services.segment_service import build_segments_payload
 from app.services.transcription_service import (
     YouTubeVideoUnavailable,
+    fetch_youtube_playlist,
+    fetch_youtube_video_info,
+    probe_video_duration,
     transcribe_uploaded_video,
     transcribe_youtube,
+    youtube_video_id,
 )
 
 router = APIRouter(tags=["videos"])
@@ -86,10 +93,8 @@ async def _replace_with_transcript_artifacts(
         provider_model=get_settings().TRANSCRIPTION_PROVIDER,
     ))
 
-    duration = max(
-        int(max((float(s["end_seconds"]) for s in segments), default=0)),
-        300,
-    )
+    transcript_duration = max((float(s["end_seconds"]) for s in segments), default=0)
+    duration = max(1, math.ceil(video.duration_seconds or transcript_duration))
     video.duration_seconds = duration
     video.processing_status = "ready"
     video.locked_hour = 1
@@ -163,11 +168,20 @@ async def _process_video(
 
     try:
         if video.source_type == "youtube":
+            if not video.duration_seconds:
+                try:
+                    details = await fetch_youtube_video_info(video.source_url or "")
+                except RuntimeError:
+                    details = {}
+                video.duration_seconds = details.get("duration_seconds")
+                if details.get("title"):
+                    video.title = details["title"][:500]
             segments = await transcribe_youtube(video.source_url or "")
         else:
             if not video.object_key:
                 raise RuntimeError("Uploaded video file is missing.")
             video_path = get_settings().storage_root_path / video.object_key
+            video.duration_seconds = await asyncio.to_thread(probe_video_duration, video_path)
             segments = await transcribe_uploaded_video(
                 video_path,
                 get_settings().OPENAI_API_KEY,
@@ -386,14 +400,14 @@ async def add_youtube_video(
     db: AsyncSession = Depends(get_db),
 ):
     parsed = urlparse(payload.url)
-    if "youtube" not in parsed.netloc and "youtu.be" not in parsed.netloc:
+    vid_id = youtube_video_id(payload.url)
+    if parsed.scheme not in {"http", "https"} or not vid_id or not re.fullmatch(r"[A-Za-z0-9_-]{11}", vid_id):
         raise HTTPException(status_code=422, detail="Please enter a valid YouTube URL.")
-    vid_id = parse_qs(parsed.query).get("v", [None])[0] or parsed.path.strip("/") or "lecture"
     title = f"YouTube Lecture ({vid_id[:16]})"
     video = Video(
         user_id=user.id,
         source_type="youtube",
-        source_url=payload.url,
+        source_url=f"https://www.youtube.com/watch?v={vid_id}",
         title=title,
         processing_status="processing",
     )
@@ -427,10 +441,65 @@ async def add_youtube_playlist(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    raise HTTPException(
-        status_code=501,
-        detail="Playlist ingestion is not configured. Import individual video URLs instead.",
-    )
+    parsed = urlparse(payload.url)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    playlist_id = parse_qs(parsed.query).get("list", [None])[0]
+    allowed_hosts = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}
+    if (
+        parsed.scheme not in {"http", "https"}
+        or host not in allowed_hosts
+        or not playlist_id
+        or not re.fullmatch(r"[A-Za-z0-9_-]+", playlist_id)
+    ):
+        raise HTTPException(status_code=422, detail="Please enter a valid YouTube playlist URL.")
+
+    max_videos = payload.max_videos or 10
+    try:
+        playlist = await fetch_youtube_playlist(
+            f"https://www.youtube.com/playlist?list={playlist_id}",
+            max_videos,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    items = []
+    prefix = (payload.course_prefix or "").strip()
+    for entry in playlist["videos"]:
+        title = str(entry["title"])
+        if prefix:
+            title = f"{prefix} - {title}"
+        video = Video(
+            user_id=user.id,
+            source_type="youtube",
+            source_url=f"https://www.youtube.com/watch?v={entry['id']}",
+            title=title[:500],
+            duration_seconds=entry.get("duration_seconds"),
+            processing_status="processing",
+        )
+        db.add(video)
+        await db.flush()
+        job = ProcessingJob(
+            video_id=video.id,
+            user_id=user.id,
+            job_type="youtube_ingest",
+            status="queued",
+            stage="queued",
+            progress_percent=0,
+            idempotency_key=f"yt-{video.id}-{uuid.uuid4().hex[:8]}",
+        )
+        db.add(job)
+        items.append(_video_dict(video))
+
+    await db.commit()
+    for item in items:
+        background_tasks.add_task(_process_video, db, item["id"], user.id)
+    invalidate_dashboard_cache(user.id)
+    return {
+        "playlist_title": playlist["title"],
+        "imported_count": len(items),
+        "items": items,
+        "message": f"Imported {len(items)} videos. Lecture processing has started.",
+    }
 
 
 @router.post("/videos/uploads/initiate")
@@ -596,7 +665,8 @@ async def update_position(
     ).scalar_one_or_none()
     if not video:
         raise HTTPException(status_code=404, detail="Video not found.")
-    video.last_position_seconds = payload.position_seconds
+    duration = video.duration_seconds
+    video.last_position_seconds = min(payload.position_seconds, duration) if duration else payload.position_seconds
     await db.commit()
     invalidate_dashboard_cache(user.id)
     return {"last_position_seconds": video.last_position_seconds}

@@ -49,6 +49,14 @@ const scratchpadContent = new Map();
 const scratchpadTimers = new Map();
 const scratchpadSaves = new Map();
 
+function setButtonLoading(button, isLoading, label) {
+  if (!button) return;
+  button.disabled = isLoading;
+  button.classList.toggle("is-loading", isLoading);
+  button.setAttribute("aria-busy", String(isLoading));
+  if (label) button.textContent = label;
+}
+
 // 30-Minute Study Slot tracking state
 let activeSlot = {
   hour: 1,
@@ -91,6 +99,8 @@ function updateSlotUI(currentVideoTime = 0) {
   const badge = document.getElementById("slot-status-badge");
   const speedEstimate = document.getElementById("slot-speed-estimate");
   const topicsStatus = document.getElementById("slot-topics-status");
+  const targetLabel = document.getElementById("slot-target-label");
+  const subtext = document.getElementById("slot-subtext");
 
   const startS = activeSlot.startSeconds || 0;
   const target = activeSlot.targetDuration || SLOT_TARGET_SECONDS;
@@ -100,6 +110,8 @@ function updateSlotUI(currentVideoTime = 0) {
   if (timerDisplay) {
     timerDisplay.innerHTML = `${formatMMSS(contentWatched)} <span style="font-size:1rem; font-weight:500; color:var(--text-muted);">/ ${formatMMSS(target)}</span>`;
   }
+  if (targetLabel) targetLabel.textContent = formatMMSS(target);
+  if (subtext) subtext.textContent = `Content target: ${formatMMSS(target)} • Automatically marks done when finished`;
   if (pctDisplay) {
     pctDisplay.textContent = `${pct}% Completed`;
   }
@@ -203,7 +215,7 @@ function syncActiveSlotToSession(hour, seg) {
   );
 
   const nameEl = document.getElementById("slot-name-label");
-  if (nameEl) nameEl.textContent = `30-Minute Study Slot (Session ${hour || 1})`;
+  if (nameEl) nameEl.textContent = `Study Session ${hour || 1}`;
   const compAlert = document.getElementById("slot-completed-alert");
   if (compAlert) {
     if (seg?.is_completed) compAlert.classList.remove("hidden");
@@ -581,7 +593,7 @@ async function saveScratchpadNow(topicId) {
     window.clearTimeout(pending);
     scratchpadTimers.delete(topicId);
   }
-  if (!scratchpadContent.has(topicId)) return;
+  if (!scratchpadContent.has(topicId)) return false;
   if (scratchpadSaves.has(topicId)) await scratchpadSaves.get(topicId);
 
   const content = scratchpadContent.get(topicId);
@@ -593,17 +605,20 @@ async function saveScratchpadNow(topicId) {
       if (localStorage.getItem(scratchpadStorageKey(topicId)) === content) {
         localStorage.removeItem(scratchpadStorageKey(topicId));
       }
+      return true;
     })
     .catch((err) => {
       if (selectedTopicId === topicId) {
         document.getElementById("scratchpad-status").textContent = err.message || "Autosave failed. Your draft is still here.";
       }
       showToast(err.message || "Could not save this topic's scratchpad.", "error");
+      return false;
     })
     .finally(() => scratchpadSaves.delete(topicId));
   scratchpadSaves.set(topicId, save);
-  await save;
-  if (scratchpadContent.get(topicId) !== content) await saveScratchpadNow(topicId);
+  const saved = await save;
+  if (scratchpadContent.get(topicId) !== content) return saveScratchpadNow(topicId);
+  return saved;
 }
 
 async function refreshSegments() {
@@ -754,8 +769,17 @@ async function init() {
       video: currentVideo,
       startSeconds: currentVideo.last_position_seconds || 0,
       playbackRate: 1.0,
+      onDurationChange: (duration) => {
+        currentVideo.duration_seconds = Math.ceil(duration);
+        const timeEl = document.getElementById("ws-video-time");
+        const currentTime = player?.getCurrentTime() || 0;
+        if (timeEl) timeEl.textContent = `${formatTimestamp(currentTime)} / ${formatTimestamp(duration)}`;
+      },
       onTimeUpdate: async (t) => {
-        document.getElementById("ws-video-time").textContent = formatTimestamp(t);
+        const duration = player?.getDuration() || currentVideo.duration_seconds;
+        document.getElementById("ws-video-time").textContent = duration
+          ? `${formatTimestamp(t)} / ${formatTimestamp(duration)}`
+          : formatTimestamp(t);
 
         const previousTime = lastObservedTime;
         lastObservedTime = t;
@@ -819,33 +843,42 @@ async function init() {
   // Custom 30-Min Slot Creator (always starts timer from 00:00)
   document.getElementById("btn-new-slot")?.addEventListener("click", () => {
     const curT = Math.floor(player?.getCurrentTime() || 0);
+    const videoDuration = Number(currentVideo?.duration_seconds) || player?.getDuration() || 0;
+    if (videoDuration && curT >= videoDuration) {
+      showToast("The lecture has ended. Rewind to start a new study session.", "warning");
+      return;
+    }
     activeSlot.hour = null;
     activeSlot.startSeconds = curT;
-    activeSlot.targetDuration = SLOT_TARGET_SECONDS;
+    activeSlot.targetDuration = videoDuration
+      ? Math.min(SLOT_TARGET_SECONDS, videoDuration - curT)
+      : SLOT_TARGET_SECONDS;
     activeSlot.isCustom = true;
     activeSlot.isCompleted = false;
     activeSlot.autoCompleteTriggered = false;
     activeSlot.watchedSeconds = 0;
 
     const nameEl = document.getElementById("slot-name-label");
-    if (nameEl) nameEl.textContent = `Custom 30-Min Slot (from ${formatTimestamp(curT)})`;
+    if (nameEl) nameEl.textContent = `Custom Study Slot (from ${formatTimestamp(curT)})`;
     const compAlert = document.getElementById("slot-completed-alert");
     if (compAlert) compAlert.classList.add("hidden");
 
     updateSlotUI(curT);
-    showToast(`New 30-minute study slot started from ${formatTimestamp(curT)}! Timer starts from 00:00.`);
+    showToast(`New study slot started from ${formatTimestamp(curT)} for ${formatMMSS(activeSlot.targetDuration)} of lecture content.`);
   });
 
   document.getElementById("btn-fullscreen")?.addEventListener("click", () => player?.requestFullscreen());
 
   document.getElementById("btn-gen-notes")?.addEventListener("click", async () => {
     const out = document.getElementById("notes-output");
+    const btn = document.getElementById("btn-gen-notes");
     const topicId = selectedTopicId;
     if (!topicId) {
       out.textContent = "Select a topic first.";
       return;
     }
     out.textContent = "Generating grounded notes...";
+    setButtonLoading(btn, true, "Generating Notes...");
     try {
       const res = await generateTopicNotes(topicId, document.getElementById("notes-format").value);
       if (topicId !== selectedTopicId) return;
@@ -854,17 +887,21 @@ async function init() {
       if (topicId === selectedTopicId) {
         out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message || "Unable to generate study notes. Please check connection and try again.")}</div>`;
       }
+    } finally {
+      setButtonLoading(btn, false, "Generate Notes");
     }
   });
 
   document.getElementById("btn-gen-diagram")?.addEventListener("click", async () => {
     const out = document.getElementById("diagram-output");
+    const btn = document.getElementById("btn-gen-diagram");
     const topicId = selectedTopicId;
     if (!topicId) {
       out.textContent = "Select a topic first.";
       return;
     }
     out.textContent = "Generating diagram...";
+    setButtonLoading(btn, true, "Generating Diagram...");
     try {
       const res = await generateTopicDiagram(topicId, {
         diagram_type: document.getElementById("diagram-type").value,
@@ -875,17 +912,21 @@ async function init() {
       if (topicId === selectedTopicId) {
         out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message || "Unable to generate diagram. Please check connection and try again.")}</div>`;
       }
+    } finally {
+      setButtonLoading(btn, false, "Generate Diagram");
     }
   });
 
   document.getElementById("btn-gen-explain")?.addEventListener("click", async () => {
     const out = document.getElementById("explain-output");
+    const btn = document.getElementById("btn-gen-explain");
     const topicId = selectedTopicId;
     if (!topicId) {
       out.textContent = "Select a topic first.";
       return;
     }
     out.textContent = "Generating explanation...";
+    setButtonLoading(btn, true, "Generating Explanation...");
     try {
       const res = await generateTopicExplanation(topicId, {
         reading_level: document.getElementById("explain-level").value,
@@ -898,13 +939,22 @@ async function init() {
       if (topicId === selectedTopicId) {
         out.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message || "Unable to generate explanation. Please check connection and try again.")}</div>`;
       }
+    } finally {
+      setButtonLoading(btn, false, "Explain Selected Topic");
     }
   });
 
   document.getElementById("scratchpad-text")?.addEventListener("input", queueScratchpadSave);
   document.getElementById("btn-save-scratchpad")?.addEventListener("click", async () => {
-    await saveScratchpadNow(selectedTopicId);
-    showToast("Topic scratchpad saved.", "success");
+    const btn = document.getElementById("btn-save-scratchpad");
+    setButtonLoading(btn, true, "Saving Notes...");
+    try {
+      if (await saveScratchpadNow(selectedTopicId)) {
+        showToast("Topic scratchpad saved.", "success");
+      }
+    } finally {
+      setButtonLoading(btn, false, "Save Notes");
+    }
   });
 
   document.getElementById("btn-start-quiz")?.addEventListener("click", async () => {
@@ -912,6 +962,8 @@ async function init() {
       showToast(`Complete locked Session ${lockedHour} before starting the full quiz.`, "warning");
       return;
     }
+    const btn = document.getElementById("btn-start-quiz");
+    setButtonLoading(btn, true, "Preparing Quiz...");
     try {
       if (!selectedTopicId) {
         showToast("Select a topic before starting its quiz.", "warning");
@@ -921,6 +973,8 @@ async function init() {
       window.location.href = resolveFrontendUrl(`pages/quiz.html?attempt_id=${encodeURIComponent(attempt.id)}`);
     } catch (err) {
       showToast(err.message || "Could not generate quiz.", "error");
+    } finally {
+      setButtonLoading(btn, false, "📝 Take Quiz");
     }
   });
 }

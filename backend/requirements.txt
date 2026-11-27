@@ -15,6 +15,7 @@ aiofiles>=24.1.0
 google-genai>=0.1.0
 pyotp>=2.9.0
 qrcode>=7.4.2
+python-dotenv>=1.0.1
 youtube-transcript-api>=1.2.0
 yt-dlp>=2024.10.22
 pytest>=8.3.0

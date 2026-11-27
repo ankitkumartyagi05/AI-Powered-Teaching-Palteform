@@ -126,6 +126,37 @@ def test_registration_persists_hmac_otp_and_activates_only_after_verification(cl
     ).status_code == 200
 
 
+def test_registration_cannot_replace_password_for_unverified_account(client):
+    email = "pending_account@example.com"
+    assert _register(client, email).status_code == 201
+
+    replacement = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": email,
+            "password": "AttackerControlledPassword456!",
+            "display_name": "Attacker",
+        },
+    )
+    assert replacement.status_code == 409
+
+    verified = client.post(
+        "/api/v1/auth/register/verify-otp",
+        json={"email": email, "otp": _latest_code(email, "registration")},
+    )
+    assert verified.status_code == 200
+    original_password = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "StrongPassword123!"},
+    )
+    attacker_password = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "AttackerControlledPassword456!"},
+    )
+    assert original_password.status_code == 200
+    assert attacker_password.status_code == 401
+
+
 def test_incorrect_otp_attempts_are_persisted_and_limited_to_five(client):
     email = "otp_attempts@example.com"
     assert _register(client, email).status_code == 201

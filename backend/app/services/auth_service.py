@@ -389,18 +389,11 @@ async def register_user(
 
     existing = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
     if existing:
-        if getattr(existing, "is_verified", True):
-            log_security_event("AUTH_REGISTER_FAIL", "register", "duplicate_email", email=email, ip_address=ip_address)
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered. Please sign in.")
-        user = existing
-        user.password_hash = hash_password(data.password)
-        user.display_name = data.display_name.strip()
-        if data.date_of_birth:
-            user.date_of_birth = data.date_of_birth
-        user.guardian_name = data.guardian_name
-        user.guardian_relationship = data.guardian_relationship
-        user.guardian_phone = data.guardian_phone
-        user.guardian_email = str(data.guardian_email) if data.guardian_email else None
+        log_security_event("AUTH_REGISTER_FAIL", "register", "duplicate_email", email=email, ip_address=ip_address)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email is already registered. Sign in or request a new verification code.",
+        )
     else:
         user = User(
             email=email,

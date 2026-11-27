@@ -1,3 +1,4 @@
+import asyncio
 import io
 import os
 import sys
@@ -7,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
@@ -18,7 +20,9 @@ os.environ["SECRET_KEY"] = "stage2-super-secret-key-32chars-minimum-entropy"
 os.environ["OTP_HASH_SECRET"] = "separate-otp-hmac-secret-for-test-suite-32chars"
 
 from app.main import app
+from app.core.database import AsyncSessionLocal
 from app.core.rate_limit import limiter
+from app.models import User
 from auth_helpers import register_verified
 
 
@@ -187,4 +191,59 @@ def test_cookie_based_auth_and_csrf_mitigation(client: TestClient):
     cookie_res = client.get("/api/v1/auth/me")
     assert cookie_res.status_code == 200
     assert cookie_res.json()["email"] == "flood_test@example.com"
+
+
+def test_admin_role_and_active_status_changes_apply_immediately(client: TestClient):
+    target = register_verified(
+        client,
+        "role_change_target@example.com",
+        password="StrongPassword123!",
+        display_name="Role Change Target",
+    )
+    operator = register_verified(
+        client,
+        "role_change_operator@example.com",
+        password="StrongPassword123!",
+        display_name="Role Change Operator",
+    )
+
+    async def promote_user(user_id):
+        async with AsyncSessionLocal() as db:
+            user = (await db.execute(select(User).where(User.id == user_id))).scalar_one()
+            user.role = "admin"
+            await db.commit()
+
+    target_id = target.json()["user"]["id"]
+    operator_id = operator.json()["user"]["id"]
+    asyncio.run(promote_user(target_id))
+    asyncio.run(promote_user(operator_id))
+
+    target_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "role_change_target@example.com", "password": "StrongPassword123!"},
+    )
+    operator_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "role_change_operator@example.com", "password": "StrongPassword123!"},
+    )
+    assert target_login.status_code == operator_login.status_code == 200
+    target_headers = {"Authorization": f"Bearer {target_login.json()['access_token']}"}
+    operator_headers = {"Authorization": f"Bearer {operator_login.json()['access_token']}"}
+
+    assert client.get("/api/v1/admin/overview", headers=target_headers).status_code == 200
+    demoted = client.patch(
+        f"/api/v1/admin/users/{target_id}",
+        headers=operator_headers,
+        json={"role": "student"},
+    )
+    assert demoted.status_code == 200
+    assert client.get("/api/v1/admin/overview", headers=target_headers).status_code == 401
+
+    deactivated = client.patch(
+        f"/api/v1/admin/users/{target_id}",
+        headers=operator_headers,
+        json={"is_active": False},
+    )
+    assert deactivated.status_code == 200
+    assert client.get("/api/v1/auth/me", headers=target_headers).status_code == 403
 

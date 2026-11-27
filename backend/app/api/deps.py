@@ -1,4 +1,3 @@
-import time
 from typing import Optional
 from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -11,18 +10,6 @@ from app.core.security import decode_access_token
 from app.models import User
 
 bearer_scheme = HTTPBearer(auto_error=False)
-
-_USER_CACHE: dict = {}
-_USER_CACHE_TTL = 30.0  # Cache verified users for 30 seconds to eliminate redundant network roundtrips
-
-
-def invalidate_user_cache(user_id: Optional[str] = None) -> None:
-    """Invalidates the in-memory user cache on logout, role changes, or account updates."""
-    if user_id:
-        _USER_CACHE.pop(str(user_id), None)
-    else:
-        _USER_CACHE.clear()
-
 
 async def get_current_user(
     request: Request,
@@ -57,27 +44,18 @@ async def get_current_user(
         )
 
     user_id = str(payload["sub"])
-    now = time.monotonic()
-    cached = _USER_CACHE.get(user_id)
-    if cached and (now - cached[1] < _USER_CACHE_TTL):
-        user = await db.merge(cached[0], load=False)
-    else:
-        user = (await db.execute(select(User).where(User.id == payload["sub"]))).scalar_one_or_none()
-        if not user:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account not found.")
-        _USER_CACHE[user_id] = (user, now)
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account not found.")
 
     if not user.is_active:
-        _USER_CACHE.pop(user_id, None)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is deactivated.")
     settings = get_settings()
     if (settings.is_production or settings.REQUIRE_EMAIL_VERIFICATION) and not user.is_verified:
-        _USER_CACHE.pop(user_id, None)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Email verification is required.")
 
     # Database-driven role verification: token role must match active DB role
     if payload.get("role") and payload["role"] != user.role:
-        _USER_CACHE.pop(user_id, None)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Security privileges have changed. Please log in again.",

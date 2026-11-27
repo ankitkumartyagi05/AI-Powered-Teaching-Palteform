@@ -175,12 +175,11 @@ pip install -r backend/requirements.txt
 ```
 
 ### 4️⃣ Launch the Application
+Run this command from the `backend` directory (open a terminal there first):
 ```bash
-# Start FastAPI backend with automatic hot-reload
-cd backend
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
-
+9+
 🎉 **Access the Platform:**
 * 🌐 **Web App:** Open [http://127.0.0.1:8000](http://127.0.0.1:8000) (or via static preview)
 * 📖 **Interactive Swagger Docs:** [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)

@@ -1,4 +1,6 @@
 import { apiGet, apiPost, apiPut, apiDelete } from "./client.js";
+import { getApiBaseUrl } from "../utils/paths.js";
+import { getAccessToken } from "../auth/session.js";
 
 export const listVideos = (limit = 50, offset = 0) =>
   apiGet(`/videos?limit=${limit}&offset=${offset}`);
@@ -11,11 +13,40 @@ export const addYoutubePlaylist = (payload) => apiPost("/videos/youtube/playlist
 
 export const initiateUpload = (payload) => apiPost("/videos/uploads/initiate", payload);
 
-export const uploadDirectFile = (objectKey, file) => {
-  const form = new FormData();
-  form.append("file", file);
-  return apiPost(`/videos/uploads/direct?object_key=${encodeURIComponent(objectKey)}`, form);
-};
+export const uploadDirectFile = (objectKey, file, onProgress) =>
+  new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append("file", file);
+    const xhr = new XMLHttpRequest();
+    xhr.open(
+      "POST",
+      `${getApiBaseUrl()}/videos/uploads/direct?object_key=${encodeURIComponent(objectKey)}`,
+      true,
+    );
+    xhr.withCredentials = true;
+    const token = getAccessToken();
+    if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100));
+    });
+    xhr.addEventListener("load", () => {
+      let payload = null;
+      try {
+        payload = JSON.parse(xhr.responseText);
+      } catch {
+        payload = xhr.responseText ? { detail: xhr.responseText } : null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(payload);
+      } else {
+        const message = payload?.detail || payload?.message || `Upload failed (${xhr.status})`;
+        reject(new Error(message));
+      }
+    });
+    xhr.addEventListener("error", () => reject(new Error("Unable to connect to the server.")));
+    xhr.addEventListener("abort", () => reject(new Error("Upload was cancelled.")));
+    xhr.send(form);
+  });
 
 export const completeUpload = (videoId, objectKey) =>
   apiPost(`/videos/${videoId}/uploads/complete`, { object_key: objectKey });

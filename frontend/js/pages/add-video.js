@@ -10,6 +10,7 @@ import {
 import { getJob } from "../api/jobs.js";
 import { resolveFrontendUrl } from "../utils/paths.js";
 import { showToast } from "../components/toast.js";
+import { youtubeIdFromUrl, youtubePlaylistIdFromUrl } from "../utils/formatting.js";
 
 function showAlert(msg, type = "info") {
   const el = document.getElementById("add-video-alert");
@@ -85,6 +86,9 @@ async function pollJob(jobId, videoId, videoTitle) {
         if (stageEl) stageEl.textContent = "Ready!";
         showToast("Lecture ready! Click Go to Dashboard or Start Learning.");
         showSuccessCard({ title: videoTitle, videoId, isPlaylist: false });
+        window.setTimeout(() => {
+          window.location.assign(resolveFrontendUrl("pages/dashboard.html"));
+        }, 900);
         return;
       }
       if (job.status === "failed") {
@@ -114,6 +118,9 @@ async function init() {
     try {
       const urlInput = document.getElementById("yt-url");
       const url = urlInput.value.trim();
+      if (!youtubeIdFromUrl(url)) {
+        throw new Error("Please enter a valid YouTube single-video URL.");
+      }
       const res = await addYoutubeVideo(url);
       showAlert(res.message || "YouTube lecture queued.", "success");
       const vId = res.video?.id;
@@ -123,6 +130,9 @@ async function init() {
       } else if (vId) {
         showSuccessCard({ title: vTitle, videoId: vId, isPlaylist: false });
         showToast("Lecture imported successfully!");
+        window.setTimeout(() => {
+          window.location.assign(resolveFrontendUrl("pages/dashboard.html"));
+        }, 900);
       }
     } catch (err) {
       showAlert(err.message || "Failed to import YouTube video.", "danger");
@@ -137,8 +147,12 @@ async function init() {
     setButtonLoading(btn, true, "Importing Playlist...");
     try {
       const maxRaw = document.getElementById("yt-pl-max").value.trim();
+      const playlistUrl = document.getElementById("yt-pl-url").value.trim();
+      if (!youtubePlaylistIdFromUrl(playlistUrl)) {
+        throw new Error("Please enter a valid YouTube playlist URL.");
+      }
       const res = await addYoutubePlaylist({
-        url: document.getElementById("yt-pl-url").value.trim(),
+        url: playlistUrl,
         max_videos: maxRaw ? Number(maxRaw) : null,
         course_prefix: document.getElementById("yt-pl-prefix").value.trim() || null,
       });
@@ -151,6 +165,9 @@ async function init() {
         count: res.imported_count,
         isPlaylist: true,
       });
+      window.setTimeout(() => {
+        window.location.assign(resolveFrontendUrl("pages/dashboard.html"));
+      }, 900);
     } catch (err) {
       showAlert(err.message || "Failed to import playlist.", "danger");
     } finally {
@@ -162,6 +179,20 @@ async function init() {
     e.preventDefault();
     const file = document.getElementById("upload-file").files?.[0];
     if (!file) return;
+    const allowedMimeTypes = new Set(["video/mp4", "video/webm", "video/quicktime", "video/x-matroska"]);
+    const allowedExtension = /\.(mp4|webm|mov|mkv)$/i.test(file.name);
+    if (!allowedExtension || (file.type && !allowedMimeTypes.has(file.type))) {
+      showAlert("Please select a valid MP4, WebM, MOV, or MKV video.", "danger");
+      return;
+    }
+    if (file.size <= 0) {
+      showAlert("The selected file is empty.", "danger");
+      return;
+    }
+    if (file.size > 524288000) {
+      showAlert("File exceeds the 500 MB upload limit.", "danger");
+      return;
+    }
     const btn = document.getElementById("upload-btn");
     setButtonLoading(btn, true, "Uploading...");
     try {
@@ -172,7 +203,14 @@ async function init() {
         temporary_storage_consent: document.getElementById("upload-consent").checked,
       });
       setButtonLoading(btn, true, "Processing...");
-      await uploadDirectFile(initRes.object_key, file);
+      await uploadDirectFile(initRes.object_key, file, (progress) => {
+        const pctEl = document.getElementById("job-percent-label");
+        const fillEl = document.getElementById("job-progress-fill");
+        const stageEl = document.getElementById("job-stage-label");
+        if (pctEl) pctEl.textContent = `${progress}%`;
+        if (fillEl) fillEl.style.width = `${progress}%`;
+        if (stageEl) stageEl.textContent = "Uploading...";
+      });
       const job = await completeUpload(initRes.video_id, initRes.object_key);
       showAlert("Upload complete! Processing started.", "success");
       await pollJob(job.id, initRes.video_id, file.name);

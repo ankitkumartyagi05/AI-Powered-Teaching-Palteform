@@ -1,5 +1,6 @@
 import os
 import json
+import io
 import re
 import sys
 from pathlib import Path
@@ -303,6 +304,36 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     assert login.status_code == 200
     headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
 
+    upload_init = client.post(
+        "/api/v1/videos/uploads/initiate",
+        headers=headers,
+        json={
+            "filename": "lecture.mp4",
+            "content_type": "video/mp4",
+            "size_bytes": 11,
+            "temporary_storage_consent": True,
+        },
+    )
+    assert upload_init.status_code == 200
+    upload_session = upload_init.json()
+    upload_direct = client.post(
+        f"/api/v1/videos/uploads/direct?object_key={upload_session['object_key']}",
+        headers=headers,
+        files={"file": ("lecture.mp4", io.BytesIO(b"video bytes"), "video/mp4")},
+    )
+    assert upload_direct.status_code == 200
+    upload_complete = client.post(
+        f"/api/v1/videos/{upload_session['video_id']}/uploads/complete",
+        headers=headers,
+        json={"object_key": upload_session["object_key"]},
+    )
+    assert upload_complete.status_code == 200
+    upload_stream = client.get(
+        f"/api/v1/videos/{upload_session['video_id']}/stream",
+        headers=headers,
+    )
+    assert upload_stream.status_code == 200
+
     yt = client.post(
         "/api/v1/videos/youtube",
         headers=headers,
@@ -310,6 +341,15 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     )
     assert yt.status_code == 201
     video_id = yt.json()["video"]["id"]
+
+    duplicate_yt = client.post(
+        "/api/v1/videos/youtube",
+        headers=headers,
+        json={"url": "https://youtu.be/dQw4w9WgXcQ"},
+    )
+    assert duplicate_yt.status_code == 201
+    assert duplicate_yt.json()["duplicate"] is True
+    assert duplicate_yt.json()["video"]["id"] == video_id
 
     invalid_host = client.post(
         "/api/v1/videos/youtube",
@@ -337,6 +377,18 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
         client.get(f"/api/v1/videos/{item['id']}", headers=headers).json()["processing_status"] == "ready"
         for item in imported
     )
+
+    duplicate_playlist = client.post(
+        "/api/v1/videos/youtube/playlist",
+        headers=headers,
+        json={
+            "url": "https://www.youtube.com/playlist?list=PLabcdefghijk",
+            "max_videos": 2,
+            "course_prefix": "CS101",
+        },
+    )
+    assert duplicate_playlist.status_code == 201
+    assert duplicate_playlist.json()["imported_count"] == 0
 
     short_video = client.post(
         "/api/v1/videos/youtube",

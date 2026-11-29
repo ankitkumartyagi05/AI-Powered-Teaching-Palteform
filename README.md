@@ -160,6 +160,7 @@ cp .env.example .env       # macOS / Linux
 > [!TIP]
 > Configure the Brevo API key, verified sender and OTP hashing secret in `.env`, as well as `GEMINI_API_KEY`, to use email delivery and AI study features.
 > Topic AI is available only after transcript processing completes. Without a valid Gemini API key, AI requests return a configuration error rather than generated placeholder content.
++
 
 ### 3️⃣ Set Up Python Environment
 ```bash

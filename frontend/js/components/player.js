@@ -6,7 +6,7 @@ let ytApiPromise = null;
 function ensureYouTubeApi() {
   if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
   if (!ytApiPromise) {
-    ytApiPromise = new Promise((resolve) => {
+    ytApiPromise = new Promise((resolve, reject) => {
       const prev = window.onYouTubeIframeAPIReady;
       window.onYouTubeIframeAPIReady = () => {
         if (typeof prev === "function") prev();

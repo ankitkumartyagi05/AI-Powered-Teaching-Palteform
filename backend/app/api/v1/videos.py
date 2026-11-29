@@ -403,12 +403,44 @@ async def add_youtube_video(
     vid_id = youtube_video_id(payload.url)
     if parsed.scheme not in {"http", "https"} or not vid_id or not re.fullmatch(r"[A-Za-z0-9_-]{11}", vid_id):
         raise HTTPException(status_code=422, detail="Please enter a valid YouTube URL.")
-    title = f"YouTube Lecture ({vid_id[:16]})"
+
+    source_url = f"https://www.youtube.com/watch?v={vid_id}"
+    existing = (
+        await db.execute(
+            select(Video).where(
+                Video.user_id == user.id,
+                Video.source_url == source_url,
+                Video.deleted_at.is_(None),
+            ).order_by(Video.created_at.desc()).limit(1)
+        )
+    ).scalar_one_or_none()
+    if existing:
+        existing_job = (
+            await db.execute(
+                select(ProcessingJob)
+                .where(ProcessingJob.video_id == existing.id, ProcessingJob.user_id == user.id)
+                .order_by(ProcessingJob.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        return {
+            "video": _video_dict(existing),
+            "job_id": existing_job.id if existing_job else None,
+            "message": "This YouTube lecture is already in My Lectures.",
+            "duplicate": True,
+        }
+
+    try:
+        details = await fetch_youtube_video_info(source_url)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    title = details.get("title") or f"YouTube Lecture ({vid_id[:16]})"
     video = Video(
         user_id=user.id,
         source_type="youtube",
-        source_url=f"https://www.youtube.com/watch?v={vid_id}",
+        source_url=source_url,
         title=title,
+        duration_seconds=details.get("duration_seconds"),
         processing_status="processing",
     )
     db.add(video)
@@ -464,14 +496,31 @@ async def add_youtube_playlist(
 
     items = []
     prefix = (payload.course_prefix or "").strip()
+    seen_video_ids = set()
     for entry in playlist["videos"]:
+        entry_id = str(entry.get("id") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", entry_id) or entry_id in seen_video_ids:
+            continue
+        seen_video_ids.add(entry_id)
         title = str(entry["title"])
         if prefix:
             title = f"{prefix} - {title}"
+        source_url = f"https://www.youtube.com/watch?v={entry_id}"
+        existing = (
+            await db.execute(
+                select(Video).where(
+                    Video.user_id == user.id,
+                    Video.source_url == source_url,
+                    Video.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if existing:
+            continue
         video = Video(
             user_id=user.id,
             source_type="youtube",
-            source_url=f"https://www.youtube.com/watch?v={entry['id']}",
+            source_url=source_url,
             title=title[:500],
             duration_seconds=entry.get("duration_seconds"),
             processing_status="processing",
@@ -513,6 +562,16 @@ async def initiate_upload(
     settings = get_settings()
     if payload.size_bytes > settings.MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=422, detail="File exceeds maximum allowed upload size.")
+    allowed_mime_types = {
+        value.strip().lower()
+        for value in settings.ALLOWED_VIDEO_MIME_TYPES.split(",")
+        if value.strip()
+    }
+    if payload.content_type.lower() not in allowed_mime_types:
+        raise HTTPException(status_code=422, detail="Unsupported video MIME type.")
+    clean_name = payload.filename.strip().replace("\\", "/").rsplit("/", 1)[-1]
+    if not re.search(r"\.(mp4|webm|mov|mkv)$", clean_name.lower()):
+        raise HTTPException(status_code=422, detail="Invalid video format. Supported: MP4, WebM, MOV, MKV.")
     video = Video(
         user_id=user.id,
         source_type="upload",
@@ -538,20 +597,57 @@ async def upload_direct(
     object_key: str,
     file: UploadFile = File(...),
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
-    # Enforce path traversal prevention and verified extension check
     if not object_key.startswith(f"uploads/{user.id}/") or ".." in object_key:
         raise HTTPException(status_code=403, detail="Invalid upload key or unauthorized storage path.")
-    
+
+    video = (
+        await db.execute(
+            select(Video).where(
+                Video.user_id == user.id,
+                Video.object_key == object_key,
+                Video.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Upload session not found.")
+
     clean_filename = (file.filename or "").lower()
     allowed_exts = {".mp4", ".webm", ".mov", ".mkv"}
     if not any(clean_filename.endswith(ext) for ext in allowed_exts):
         raise HTTPException(status_code=400, detail="Invalid video format. Supported: MP4, WebM, MOV, MKV.")
+    settings = get_settings()
+    allowed_mime_types = {
+        value.strip().lower()
+        for value in settings.ALLOWED_VIDEO_MIME_TYPES.split(",")
+        if value.strip()
+    }
+    if (file.content_type or "").lower() not in allowed_mime_types:
+        raise HTTPException(status_code=422, detail="Unsupported video MIME type.")
 
-    dest = get_settings().storage_root_path / object_key
+    dest = settings.storage_root_path / object_key
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(await file.read())
-    return {"object_key": object_key, "status": "uploaded"}
+    written = 0
+    try:
+        with dest.open("wb") as output:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > settings.MAX_UPLOAD_BYTES:
+                    output.close()
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(status_code=413, detail="File exceeds maximum allowed upload size.")
+                output.write(chunk)
+    finally:
+        await file.close()
+    if written <= 0:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    return {"object_key": object_key, "status": "uploaded", "size_bytes": written}
 
 
 @router.post("/videos/{video_id}/uploads/complete")
@@ -567,6 +663,15 @@ async def complete_upload(
     ).scalar_one_or_none()
     if not video:
         raise HTTPException(status_code=404, detail="Video not found.")
+    if video.object_key != payload.object_key:
+        raise HTTPException(status_code=400, detail="Upload object key does not match the video.")
+    uploaded_path = get_settings().storage_root_path / payload.object_key
+    if not uploaded_path.is_file():
+        raise HTTPException(status_code=404, detail="Uploaded file was not found.")
+    if uploaded_path.stat().st_size <= 0:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if uploaded_path.stat().st_size > get_settings().MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File exceeds maximum allowed upload size.")
     video.processing_status = "processing"
     job = ProcessingJob(
         video_id=video.id,
@@ -875,17 +980,30 @@ async def get_job(job_id: str, user: User = Depends(get_current_user), db: Async
 
 
 @router.post("/jobs/{job_id}/retry")
-async def retry_job(job_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def retry_job(
+    job_id: str,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     job = (
         await db.execute(select(ProcessingJob).where(ProcessingJob.id == job_id, ProcessingJob.user_id == user.id))
     ).scalar_one_or_none()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found.")
-    job.status = "succeeded"
-    job.stage = "ready"
-    job.progress_percent = 100
+    video = (
+        await db.execute(select(Video).where(Video.id == job.video_id, Video.user_id == user.id))
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    job.status = "queued"
+    job.stage = "queued"
+    job.progress_percent = 0
+    job.error_code = None
     job.attempt_count += 1
+    video.processing_status = "processing"
     await db.commit()
+    background_tasks.add_task(_process_video, db, video.id, user.id)
     invalidate_dashboard_cache(user.id)
     return {"id": job.id, "status": job.status, "stage": job.stage}
 

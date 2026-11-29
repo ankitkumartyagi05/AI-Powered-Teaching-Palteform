@@ -36,11 +36,17 @@ export function youtubeIdFromUrl(url) {
   if (!raw) return null;
   try {
     const u = new URL(raw);
-    if (u.hostname.includes("youtu.be")) {
-      return u.pathname.replace("/", "").slice(0, 11) || null;
+    const host = u.hostname.toLowerCase().replace(/\.$/, "");
+    if (!["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].includes(host)) {
+      return null;
+    }
+    if (host === "youtu.be") {
+      const id = u.pathname.replace("/", "").split("/")[0];
+      return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
     }
     if (u.searchParams.get("v")) {
-      return u.searchParams.get("v").slice(0, 11);
+      const id = u.searchParams.get("v");
+      return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
     }
     const match = u.pathname.match(/\/(embed|shorts|live)\/([A-Za-z0-9_-]{11})/);
     if (match) return match[2];
@@ -48,5 +54,21 @@ export function youtubeIdFromUrl(url) {
     return null;
   }
   return null;
+}
+
+export function youtubePlaylistIdFromUrl(url) {
+  const raw = String(url || "").trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.toLowerCase().replace(/\.$/, "");
+    if (!["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].includes(host)) {
+      return null;
+    }
+    const id = u.searchParams.get("list");
+    return id && /^[A-Za-z0-9_-]+$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
 }
 

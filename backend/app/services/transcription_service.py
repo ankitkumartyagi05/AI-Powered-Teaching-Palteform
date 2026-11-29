@@ -1,5 +1,6 @@
 import asyncio
 import math
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -29,13 +30,15 @@ def youtube_video_id(source_url: str) -> Optional[str]:
     if not _is_youtube_host(parsed.hostname):
         return None
     if parsed.hostname and parsed.hostname.lower().rstrip(".") == "youtu.be":
-        return parsed.path.strip("/").split("/")[0] or None
-    video_id = parse_qs(parsed.query).get("v", [None])[0]
-    if video_id:
+        video_id = parsed.path.strip("/").split("/")[0] if parsed.path.strip("/") else ""
+    else:
+        video_id = parse_qs(parsed.query).get("v", [None])[0]
+        if not video_id:
+            parts = parsed.path.strip("/").split("/")
+            if len(parts) == 2 and parts[0] in {"embed", "shorts", "live"}:
+                video_id = parts[1]
+    if video_id and re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
         return video_id
-    parts = parsed.path.strip("/").split("/")
-    if len(parts) == 2 and parts[0] in {"embed", "shorts", "live"}:
-        return parts[1] or None
     return None
 
 
@@ -90,6 +93,12 @@ def _fetch_youtube_playlist(source_url: str, max_videos: int) -> Dict:
     videos = []
     for entry in info.get("entries") or []:
         if not entry or not entry.get("id"):
+            continue
+        availability = str(entry.get("availability") or "").lower()
+        if availability in {"private", "deleted", "subscriber_only", "needs_auth"}:
+            continue
+        title = str(entry.get("title") or "").strip()
+        if title.lower() in {"[private video]", "[deleted video]", "private video", "deleted video"}:
             continue
         videos.append({
             "id": str(entry["id"]),

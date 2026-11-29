@@ -70,6 +70,38 @@ def test_ai_topic_outline_parser_rejects_bad_timestamps():
 
 
 @pytest.mark.asyncio
+async def test_topic_generation_falls_back_without_gemini(monkeypatch):
+    from app.api.v1.videos import _generate_topic_outlines
+    from app.models.entities import Video
+    from app.services.ai_service import AIConfigurationError
+
+    def unavailable_ai(*_args):
+        raise AIConfigurationError("AI is not configured.")
+
+    monkeypatch.setattr("app.api.v1.videos.generate_learning_content", unavailable_ai)
+    video = Video(
+        id="video-id",
+        user_id="user-id",
+        source_type="youtube",
+        title="Fallback lecture",
+        processing_status="processing",
+    )
+    segments = [{
+        "sequence_no": 0,
+        "start_seconds": 0,
+        "end_seconds": 300,
+        "text": "A usable transcript.",
+        "confidence": 0.95,
+    }]
+
+    outlines = await _generate_topic_outlines(video, segments, 300)
+
+    assert len(outlines) == 1
+    assert outlines[0]["title"] == "Fallback lecture - Study Session 1"
+    assert outlines[0]["summary"] == "A usable transcript."
+
+
+@pytest.mark.asyncio
 async def test_youtube_transcript_block_is_reported_as_actionable_error(monkeypatch):
     from youtube_transcript_api import YouTubeTranscriptApi
     from youtube_transcript_api._errors import RequestBlocked

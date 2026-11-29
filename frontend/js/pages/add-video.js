@@ -114,7 +114,8 @@ async function init() {
     if (!file) return;
     const allowedMimeTypes = new Set(["video/mp4", "video/webm", "video/quicktime", "video/x-matroska"]);
     const allowedExtension = /\.(mp4|webm|mov|mkv)$/i.test(file.name);
-    if (!allowedExtension || (file.type && !allowedMimeTypes.has(file.type))) {
+    const mimeIsKnown = !file.type || file.type === "application/octet-stream";
+    if (!allowedExtension || (!mimeIsKnown && !allowedMimeTypes.has(file.type))) {
       showAlert("Please select a valid MP4, WebM, MOV, or MKV video.", "danger");
       return;
     }

@@ -15,7 +15,12 @@ from app.api.deps import get_current_user, get_optional_user
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import create_video_stream_token, decode_video_stream_token
-from app.services.ai_service import AIProviderError, generate_learning_content, parse_topic_outline
+from app.services.ai_service import (
+    AIConfigurationError,
+    AIProviderError,
+    generate_learning_content,
+    parse_topic_outline,
+)
 from app.models import (
     ExamAttempt,
     ProcessingJob,
@@ -92,8 +97,13 @@ async def _replace_with_transcript_artifacts(
         await db.execute(select(Transcript).where(Transcript.video_id == video.id))
     ).scalar_one_or_none()
     if existing:
+        await db.execute(TranscriptSegment.__table__.delete().where(
+            TranscriptSegment.transcript_id == existing.id
+        ))
         await db.delete(existing)
         await db.flush()
+    await db.execute(Topic.__table__.delete().where(Topic.video_id == video.id))
+    await db.flush()
 
     transcript_id = str(uuid.uuid4())
     db.add(Transcript(
@@ -163,20 +173,33 @@ async def _generate_topic_outlines(video: Video, segments: list[dict], duration:
             f"{str(segment['text']).strip()}"
             for segment in source_segments
         )
-        instruction = (
-            "Create 1 to 8 concise, transcript-grounded study topics for this 30-minute lecture window. "
-            "Use only the lecture transcript. Return only a JSON object with a 'topics' array. "
-            "Each item must contain 'title', 'summary', 'start_seconds', and 'end_seconds'. "
-            f"Timestamps must be chronological, non-overlapping, and within {window_start} to {window_end} "
-            "seconds; use timestamps supported by the transcript. Do not include markdown fences."
-        )
-        response = await asyncio.to_thread(
-            generate_learning_content,
-            instruction,
-            video.title,
-            source_text,
-        )
-        outlines.extend(parse_topic_outline(response, window_start, window_end))
+        try:
+            instruction = (
+                "Create 1 to 8 concise, transcript-grounded study topics for this 30-minute lecture window. "
+                "Use only the lecture transcript. Return only a JSON object with a 'topics' array. "
+                "Each item must contain 'title', 'summary', 'start_seconds', and 'end_seconds'. "
+                f"Timestamps must be chronological, non-overlapping, and within {window_start} to {window_end} "
+                "seconds; use timestamps supported by the transcript. Do not include markdown fences."
+            )
+            response = await asyncio.to_thread(
+                generate_learning_content,
+                instruction,
+                video.title,
+                source_text,
+            )
+            outlines.extend(parse_topic_outline(response, window_start, window_end))
+        except (AIConfigurationError, AIProviderError):
+            first = source_segments[0]
+            last = source_segments[-1]
+            outlines.append({
+                "title": f"{video.title} - Study Session {len(outlines) + 1}",
+                "summary": " ".join(
+                    str(segment.get("text") or "").strip()
+                    for segment in source_segments[:8]
+                ).strip()[:500],
+                "start_seconds": max(window_start, float(first["start_seconds"])),
+                "end_seconds": min(window_end, float(last["end_seconds"])),
+            })
     if not outlines:
         raise AIProviderError("The transcript did not contain enough information to generate study topics.")
     return outlines
@@ -644,6 +667,12 @@ async def initiate_upload(
         for value in settings.ALLOWED_VIDEO_MIME_TYPES.split(",")
         if value.strip()
     }
+    allowed_mime_types.update({
+        "video/mov",
+        "video/x-matroska",
+        "application/x-matroska",
+        "application/octet-stream",
+    })
     if payload.content_type.lower() not in allowed_mime_types:
         raise HTTPException(status_code=422, detail="Unsupported video MIME type.")
     clean_name = payload.filename.strip().replace("\\", "/").rsplit("/", 1)[-1]
@@ -652,12 +681,12 @@ async def initiate_upload(
     video = Video(
         user_id=user.id,
         source_type="upload",
-        title=payload.filename,
+        title=clean_name,
         processing_status="uploading",
     )
     db.add(video)
     await db.flush()
-    object_key = f"uploads/{user.id}/{video.id}/{payload.filename}"
+    object_key = f"uploads/{user.id}/{video.id}/{clean_name}"
     video.object_key = object_key
     await db.commit()
     invalidate_dashboard_cache(user.id)
@@ -701,7 +730,14 @@ async def upload_direct(
         for value in settings.ALLOWED_VIDEO_MIME_TYPES.split(",")
         if value.strip()
     }
-    if (file.content_type or "").lower() not in allowed_mime_types:
+    content_type = (file.content_type or "").lower()
+    allowed_mime_types.update({
+        "video/mov",
+        "video/x-matroska",
+        "application/x-matroska",
+        "application/octet-stream",
+    })
+    if content_type not in allowed_mime_types:
         raise HTTPException(status_code=422, detail="Unsupported video MIME type.")
 
     dest = settings.storage_root_path / object_key

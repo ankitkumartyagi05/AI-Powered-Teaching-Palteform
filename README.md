@@ -158,7 +158,7 @@ cp .env.example .env       # macOS / Linux
 ```
 
 > [!TIP]
-> Configure the Brevo API key, verified sender and OTP hashing secret in `.env`, as well as `GEMINI_API_KEY`, to use email delivery and AI study features.
+> Configure the Brevo API key, verified sender and OTP hashing secret in `.env`, as well as `GEMINI_API_KEY`, to use email delivery, AI study features, and internal video transcription.
 > Topic AI is available only after transcript processing completes. Without a valid Gemini API key, AI requests return a configuration error rather than generated placeholder content.
 +
 
@@ -250,8 +250,9 @@ Browse to **`https://localhost:8000`** — Cookies will be automatically secured
 | `OTP_HASH_SECRET` | — | Dedicated random secret (at least 32 characters), different from `SECRET_KEY` |
 | `OTP_EXPIRE_MINUTES` | `5` | OTP validity duration |
 | `OTP_COOLDOWN_SECONDS` | `60` | Minimum time between OTP sends to an address |
-| `GEMINI_API_KEY` | `...` | Google Gemini API key for lecture comprehension & quiz generation |
+| `GEMINI_API_KEY` | `...` | Google Gemini API key for lecture comprehension, quizzes, and uploaded-video transcription |
 | `GEMINI_MODEL` | `gemini-2.5-flash` | Selected Gemini model |
+| `OPENAI_API_KEY` | — | Optional Whisper transcription key; when unset, uploaded videos use `GEMINI_API_KEY` |
 | `COOKIE_SECURE` | `false` | Set to `true` when running over HTTPS |
 | `ENFORCE_HTTPS` | `false` | Automatically redirects all HTTP traffic to HTTPS |
 | `ALLOWED_ORIGINS`| `localhost, 127.0.0.1` | Whitelist of allowed frontend origins for CORS |

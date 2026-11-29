@@ -73,7 +73,7 @@ def _processing_error_message(error_code: Optional[str]) -> Optional[str]:
             "or upload the video file from Add Lecture."
         ),
         "transcription_not_configured": (
-            "Uploaded-video transcription is not configured. Set OPENAI_API_KEY on the server."
+            "Uploaded-video transcription is not configured. Set GEMINI_API_KEY or OPENAI_API_KEY on the server."
         ),
         "processing_failed": "Lecture processing failed. Please retry.",
     }
@@ -260,9 +260,14 @@ async def _process_video(
                 raise RuntimeError("Uploaded video file is missing.")
             video_path = get_settings().storage_root_path / video.object_key
             video.duration_seconds = await asyncio.to_thread(probe_video_duration, video_path)
+            settings = get_settings()
             segments = await transcribe_uploaded_video(
                 video_path,
-                get_settings().OPENAI_API_KEY,
+                settings.OPENAI_API_KEY,
+                settings.GEMINI_API_KEY,
+                settings.GEMINI_MODEL,
+                video.duration_seconds,
+                settings.TRANSCRIPTION_PROVIDER,
             )
         if job:
             job.stage = "generating_topics"
@@ -304,7 +309,7 @@ async def _process_video(
             job.progress_percent = 0
             if video.source_type == "youtube":
                 job.error_code = "youtube_transcript_unavailable"
-            elif "OPENAI_API_KEY is required" in str(exc):
+            elif "API_KEY is required for uploaded-video transcription" in str(exc):
                 job.error_code = "transcription_not_configured"
             else:
                 job.error_code = "processing_failed"

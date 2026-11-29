@@ -1,4 +1,6 @@
 import asyncio
+import json
+import logging
 import math
 import re
 import subprocess
@@ -8,6 +10,9 @@ from typing import Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+
+
+logger = logging.getLogger(__name__)
 
 
 class YouTubeVideoUnavailable(RuntimeError):
@@ -160,9 +165,105 @@ async def transcribe_youtube(source_url: str) -> List[Dict]:
     return await asyncio.to_thread(_fetch_youtube_segments, video_id)
 
 
-async def transcribe_uploaded_video(video_path: Path, api_key: str) -> List[Dict]:
-    if not api_key:
+def _parse_gemini_transcript(response_text: str, duration: Optional[int]) -> List[Dict]:
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", response_text.strip(), flags=re.IGNORECASE)
+    try:
+        payload = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("Gemini returned an invalid transcript response.") from exc
+
+    raw_segments = payload.get("segments") if isinstance(payload, dict) else None
+    if not isinstance(raw_segments, list):
+        raise RuntimeError("Gemini returned no timestamped transcript.")
+
+    segments = []
+    previous_end = 0.0
+    for entry in raw_segments:
+        if not isinstance(entry, dict):
+            raise RuntimeError("Gemini returned an invalid transcript segment.")
+        try:
+            start = float(entry["start_seconds"])
+            end = float(entry["end_seconds"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RuntimeError("Gemini returned invalid transcript timestamps.") from exc
+        text = str(entry.get("text") or "").strip()
+        if (
+            not text
+            or not math.isfinite(start)
+            or not math.isfinite(end)
+            or start < previous_end
+            or start < 0
+            or end <= start
+            or (duration is not None and end > duration + 2)
+        ):
+            raise RuntimeError("Gemini returned invalid or out-of-order transcript segments.")
+        segments.append({
+            "sequence_no": len(segments),
+            "start_seconds": start,
+            "end_seconds": end,
+            "text": text,
+            "confidence": 0.95,
+        })
+        previous_end = end
+    if not segments:
+        raise RuntimeError("Gemini returned no lecture transcript.")
+    return segments
+
+
+def _transcribe_audio_with_gemini(
+    audio_path: Path,
+    api_key: str,
+    model: str,
+    duration: Optional[int],
+) -> List[Dict]:
+    from google import genai
+
+    client = genai.Client(api_key=api_key)
+    uploaded_file = client.files.upload(file=str(audio_path))
+    try:
+        response = client.models.generate_content(
+            model=model,
+            contents=[
+                uploaded_file,
+                (
+                    "Transcribe this lecture audio verbatim. Return only a JSON object with a "
+                    "'segments' array. Each item must have 'start_seconds', 'end_seconds', and "
+                    "'text'. Use timestamps in seconds from the beginning of the audio, in "
+                    "chronological order, with no overlapping segments. Do not summarize or "
+                    "invent speech, and do not include markdown fences."
+                ),
+            ],
+        )
+        text = str(response.text or "").strip()
+        if not text:
+            raise RuntimeError("Gemini returned an empty transcript.")
+        return _parse_gemini_transcript(text, duration)
+    finally:
+        try:
+            client.files.delete(name=uploaded_file.name)
+        except Exception:
+            logger.warning("Could not remove temporary Gemini audio file %s.", uploaded_file.name)
+
+
+async def transcribe_uploaded_video(
+    video_path: Path,
+    api_key: str,
+    gemini_api_key: str = "",
+    gemini_model: str = "gemini-2.5-flash",
+    duration_seconds: Optional[int] = None,
+    provider: str = "auto",
+) -> List[Dict]:
+    selected_provider = provider.strip().lower()
+    if selected_provider in {"auto", "youtube_api"}:
+        selected_provider = "openai" if api_key else "gemini"
+    elif selected_provider == "openai_whisper":
+        selected_provider = "openai"
+    if selected_provider not in {"openai", "gemini"}:
+        raise RuntimeError("TRANSCRIPTION_PROVIDER must be auto, openai, or gemini.")
+    if selected_provider == "openai" and not api_key:
         raise RuntimeError("OPENAI_API_KEY is required for uploaded-video transcription.")
+    if selected_provider == "gemini" and not gemini_api_key:
+        raise RuntimeError("GEMINI_API_KEY is required for uploaded-video transcription.")
     if not video_path.exists():
         raise RuntimeError("Uploaded video file is missing.")
 
@@ -193,6 +294,15 @@ async def transcribe_uploaded_video(video_path: Path, api_key: str) -> List[Dict
         )
         if result.returncode != 0:
             raise RuntimeError("Could not extract lecture audio with ffmpeg.")
+
+        if selected_provider == "gemini":
+            return await asyncio.to_thread(
+                _transcribe_audio_with_gemini,
+                audio_path,
+                gemini_api_key,
+                gemini_model,
+                duration_seconds,
+            )
 
         async with httpx.AsyncClient(timeout=600.0) as client:
             with audio_path.open("rb") as audio_file:

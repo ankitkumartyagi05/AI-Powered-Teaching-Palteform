@@ -69,6 +69,103 @@ def test_ai_topic_outline_parser_rejects_bad_timestamps():
         parse_topic_outline(invalid_number, 0, 60)
 
 
+def test_gemini_audio_transcription_returns_timestamped_segments_and_cleans_up(
+    monkeypatch, tmp_path
+):
+    from types import SimpleNamespace
+
+    from google import genai
+
+    from app.services.transcription_service import _transcribe_audio_with_gemini
+
+    deleted_files = []
+    uploaded_file = SimpleNamespace(name="files/test-audio")
+
+    class FakeFiles:
+        def upload(self, *, file):
+            assert file.endswith("lecture.mp3")
+            return uploaded_file
+
+        def delete(self, *, name):
+            deleted_files.append(name)
+
+    class FakeModels:
+        def generate_content(self, *, model, contents):
+            assert model == "gemini-2.5-flash"
+            assert contents[0] is uploaded_file
+            return SimpleNamespace(text=json.dumps({
+                "segments": [{
+                    "start_seconds": 0,
+                    "end_seconds": 12,
+                    "text": "The lecture starts here.",
+                }]
+            }))
+
+    class FakeClient:
+        def __init__(self, *, api_key):
+            assert api_key == "test-key"
+            self.files = FakeFiles()
+            self.models = FakeModels()
+
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    audio_path = tmp_path / "lecture.mp3"
+    audio_path.write_bytes(b"audio")
+
+    segments = _transcribe_audio_with_gemini(
+        audio_path,
+        "test-key",
+        "gemini-2.5-flash",
+        60,
+    )
+
+    assert segments == [{
+        "sequence_no": 0,
+        "start_seconds": 0.0,
+        "end_seconds": 12.0,
+        "text": "The lecture starts here.",
+        "confidence": 0.95,
+    }]
+    assert deleted_files == ["files/test-audio"]
+
+
+@pytest.mark.asyncio
+async def test_uploaded_video_uses_gemini_when_openai_key_is_unset(monkeypatch, tmp_path):
+    import subprocess
+    from types import SimpleNamespace
+
+    from app.services import transcription_service
+
+    video_path = tmp_path / "lecture.mp4"
+    video_path.write_bytes(b"video")
+    expected_segments = [{
+        "sequence_no": 0,
+        "start_seconds": 0,
+        "end_seconds": 10,
+        "text": "Lecture content.",
+        "confidence": 0.95,
+    }]
+
+    async def fake_to_thread(function, *args, **kwargs):
+        if function is subprocess.run:
+            Path(args[0][-1]).write_bytes(b"audio")
+            return SimpleNamespace(returncode=0)
+        assert function is transcription_service._transcribe_audio_with_gemini
+        assert args[1:4] == ("gemini-key", "gemini-2.5-flash", 10)
+        return expected_segments
+
+    monkeypatch.setattr(transcription_service.asyncio, "to_thread", fake_to_thread)
+    segments = await transcription_service.transcribe_uploaded_video(
+        video_path,
+        api_key="",
+        gemini_api_key="gemini-key",
+        gemini_model="gemini-2.5-flash",
+        duration_seconds=10,
+        provider="youtube_api",
+    )
+
+    assert segments == expected_segments
+
+
 @pytest.mark.asyncio
 async def test_topic_generation_falls_back_without_gemini(monkeypatch):
     from app.api.v1.videos import _generate_topic_outlines

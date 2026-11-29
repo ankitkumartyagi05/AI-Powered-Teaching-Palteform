@@ -499,11 +499,6 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     monkeypatch.setattr("app.api.v1.videos.transcribe_youtube", transcribe_test_video)
     monkeypatch.setattr("app.api.v1.videos.generate_learning_content", fake_ai)
 
-    async def unavailable_youtube_metadata(_source_url):
-        raise RuntimeError("YouTube metadata is temporarily unavailable.")
-
-    monkeypatch.setattr("app.api.v1.videos.fetch_youtube_video_info", unavailable_youtube_metadata)
-
     async def fake_playlist(_source_url, _max_videos):
         return {
             "title": "Test Playlist",
@@ -876,9 +871,28 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     unavailable_record = client.get(f"/api/v1/videos/{unavailable_video_id}", headers=headers)
     assert unavailable_record.status_code == 200
     assert unavailable_record.json()["processing_status"] == "failed"
+    assert "private, removed, or unavailable" in unavailable_record.json()["processing_error"]
     unavailable_job = client.get(f"/api/v1/jobs/{unavailable_job_id}", headers=headers)
     assert unavailable_job.status_code == 200
     assert unavailable_job.json()["status"] == "failed"
+
+    from app.services.transcription_service import YouTubeTranscriptBlocked
+
+    async def blocked_transcript(_source_url):
+        raise YouTubeTranscriptBlocked("YouTube blocked transcript access from this server.")
+
+    monkeypatch.setattr("app.api.v1.videos.transcribe_youtube", blocked_transcript)
+    blocked = client.post(
+        "/api/v1/videos/youtube",
+        headers=headers,
+        json={"url": "https://youtu.be/blockedvid1"},
+    )
+    assert blocked.status_code == 201
+    blocked_video = client.get(
+        f"/api/v1/videos/{blocked.json()['video']['id']}",
+        headers=headers,
+    )
+    assert "blocking transcript requests" in blocked_video.json()["processing_error"]
 
     async def retry_transcription(_source_url):
         return [{

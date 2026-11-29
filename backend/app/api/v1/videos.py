@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import math
 import re
 import uuid
@@ -43,9 +44,9 @@ from app.schemas.video import (
 import time
 from app.services.segment_service import build_segments_payload
 from app.services.transcription_service import (
+    YouTubeTranscriptBlocked,
     YouTubeVideoUnavailable,
     fetch_youtube_playlist,
-    fetch_youtube_video_info,
     probe_video_duration,
     transcribe_uploaded_video,
     transcribe_youtube,
@@ -53,10 +54,30 @@ from app.services.transcription_service import (
 )
 
 router = APIRouter(tags=["videos"])
+logger = logging.getLogger(__name__)
 
 _DASHBOARD_CACHE: dict = {}
 _DASHBOARD_CACHE_TTL = 15.0  # seconds
 _TOPIC_SESSION_SECONDS = 1800
+
+
+def _processing_error_message(error_code: Optional[str]) -> Optional[str]:
+    messages = {
+        "youtube_video_unavailable": "This YouTube video is private, removed, or unavailable.",
+        "youtube_transcript_blocked": (
+            "YouTube is blocking transcript requests from this server. Try again later, "
+            "or upload the video file from Add Lecture."
+        ),
+        "youtube_transcript_unavailable": (
+            "No accessible transcript was returned by YouTube. Try again later, "
+            "or upload the video file from Add Lecture."
+        ),
+        "transcription_not_configured": (
+            "Uploaded-video transcription is not configured. Set OPENAI_API_KEY on the server."
+        ),
+        "processing_failed": "Lecture processing failed. Please retry.",
+    }
+    return messages.get(error_code)
 
 
 def invalidate_dashboard_cache(user_id: Optional[str] = None) -> None:
@@ -233,14 +254,6 @@ async def _process_video(
 
     try:
         if video.source_type == "youtube":
-            if not video.duration_seconds:
-                try:
-                    details = await fetch_youtube_video_info(video.source_url or "")
-                except RuntimeError:
-                    details = {}
-                video.duration_seconds = details.get("duration_seconds")
-                if details.get("title"):
-                    video.title = details["title"][:500]
             segments = await transcribe_youtube(video.source_url or "")
         else:
             if not video.object_key:
@@ -262,11 +275,21 @@ async def _process_video(
             job.progress_percent = 100
             job.attempt_count += 1
         await db.commit()
+    except YouTubeTranscriptBlocked:
+        video.processing_status = "failed"
+        if job:
+            job.status = "failed"
+            job.stage = "failed"
+            job.progress_percent = 0
+            job.error_code = "youtube_transcript_blocked"
+            job.attempt_count += 1
+        await db.commit()
+        logger.warning("YouTube blocked transcript processing for video %s.", video.id)
     except YouTubeVideoUnavailable:
         video.processing_status = "failed"
         if job:
             job.status = "failed"
-            job.stage = "transcribing"
+            job.stage = "failed"
             job.progress_percent = 0
             job.error_code = "youtube_video_unavailable"
             job.attempt_count += 1
@@ -277,11 +300,17 @@ async def _process_video(
         video.processing_status = "failed"
         if job:
             job.status = "failed"
-            job.stage = "transcribing"
+            job.stage = "failed"
             job.progress_percent = 0
-            job.error_code = str(exc)[:80]
+            if video.source_type == "youtube":
+                job.error_code = "youtube_transcript_unavailable"
+            elif "OPENAI_API_KEY is required" in str(exc):
+                job.error_code = "transcription_not_configured"
+            else:
+                job.error_code = "processing_failed"
             job.attempt_count += 1
         await db.commit()
+        logger.exception("Lecture processing failed for video %s.", video.id)
     invalidate_dashboard_cache(user_id)
 
 
@@ -816,7 +845,21 @@ async def get_video(video_id: str, user: User = Depends(get_current_user), db: A
     ).scalar_one_or_none()
     if not video:
         raise HTTPException(status_code=404, detail="Video not found.")
-    return _video_dict(video)
+    job = (
+        await db.execute(
+            select(ProcessingJob)
+            .where(ProcessingJob.video_id == video.id, ProcessingJob.user_id == user.id)
+            .order_by(ProcessingJob.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    result = _video_dict(video)
+    result["processing_error"] = (
+        _processing_error_message(job.error_code)
+        if video.processing_status == "failed" and job
+        else None
+    )
+    return result
 
 
 @router.post("/videos/{video_id}/process")

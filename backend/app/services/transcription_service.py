@@ -42,34 +42,6 @@ def youtube_video_id(source_url: str) -> Optional[str]:
     return None
 
 
-def _fetch_youtube_video_info(source_url: str) -> Dict:
-    try:
-        from yt_dlp import YoutubeDL
-    except ImportError as exc:
-        raise RuntimeError("YouTube import dependency is not installed.") from exc
-
-    options = {
-        "quiet": True,
-        "no_warnings": True,
-        "skip_download": True,
-        "noplaylist": True,
-    }
-    try:
-        with YoutubeDL(options) as youtube_dl:
-            info = youtube_dl.extract_info(source_url, download=False)
-    except Exception as exc:
-        raise RuntimeError(f"Could not read YouTube video details: {exc}") from exc
-
-    return {
-        "title": str(info.get("title") or "").strip(),
-        "duration_seconds": math.ceil(float(info["duration"])) if info.get("duration") else None,
-    }
-
-
-async def fetch_youtube_video_info(source_url: str) -> Dict:
-    return await asyncio.to_thread(_fetch_youtube_video_info, source_url)
-
-
 def _fetch_youtube_playlist(source_url: str, max_videos: int) -> Dict:
     try:
         from yt_dlp import YoutubeDL

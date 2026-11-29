@@ -336,7 +336,10 @@ function renderTopics() {
     if (processing) {
       host.innerHTML = `<div class="alert alert-info"><span class="status-pulse-dot"></span> Turning your lecture into study topics…</div>`;
     } else if (currentVideo?.processing_status === "failed") {
-      host.innerHTML = `<div class="alert alert-danger">Lecture processing failed. Retry when the source or connection is available.<div class="mt-2"><button type="button" class="btn btn-primary btn-sm" id="btn-retry-processing">Retry processing</button></div></div>`;
+      const error = escapeHtml(
+        currentVideo.processing_error || "Lecture processing failed. Please retry.",
+      );
+      host.innerHTML = `<div class="alert alert-danger">${error}<div class="mt-2"><button type="button" class="btn btn-primary btn-sm" id="btn-retry-processing">Retry processing</button></div></div>`;
       bindProcessingRetry();
     } else {
       host.innerHTML = `<p class="text-muted">${currentVideo?.processing_status === "unavailable" ? "The source link is unavailable; its lecture and study data were deleted." : "No topics were generated for this lecture."}</p>`;
@@ -691,7 +694,7 @@ function startProcessingPolling() {
         processingPollTimer = null;
         renderTopics();
         renderSegments();
-        showToast("Lecture processing failed. Check the video source and retry processing.", "error");
+        showToast(latestVideo.processing_error || "Lecture processing failed. Please retry.", "error");
         return;
       }
       if (latestVideo.processing_status !== "ready") return;
@@ -891,7 +894,7 @@ async function init() {
     if (currentVideo.processing_status === "processing" || currentVideo.processing_status === "queued" || currentVideo.processing_status === "uploading") {
       startProcessingPolling();
     } else if (currentVideo.processing_status === "failed") {
-      showToast("Lecture processing failed. Check the video source and retry processing.", "error");
+      showToast(currentVideo.processing_error || "Lecture processing failed. Please retry.", "error");
     }
   } catch (err) {
     showToast(err.message || "Failed to load workspace.", "error");

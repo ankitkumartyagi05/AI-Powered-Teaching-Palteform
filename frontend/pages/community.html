@@ -23,13 +23,14 @@
             <form id="review-form">
               <div class="form-group">
                 <label class="form-label" for="rev-rating">Rating</label>
-                <select id="rev-rating" class="form-control" required>
-                  <option value="5">★★★★★ (5 - Excellent)</option>
-                  <option value="4">★★★★☆ (4 - Great)</option>
-                  <option value="3">★★★☆☆ (3 - Good)</option>
-                  <option value="2">★★☆☆☆ (2 - Fair)</option>
-                  <option value="1">★☆☆☆☆ (1 - Needs Work)</option>
-                </select>
+                <input id="rev-rating" type="hidden" value="5" required />
+                <div id="review-star-picker" class="review-star-picker" role="radiogroup" aria-label="Review rating">
+                  <button type="button" class="review-star" role="radio" aria-checked="true" data-rating="1" aria-label="1 star">★</button>
+                  <button type="button" class="review-star" role="radio" aria-checked="true" data-rating="2" aria-label="2 stars">★</button>
+                  <button type="button" class="review-star" role="radio" aria-checked="true" data-rating="3" aria-label="3 stars">★</button>
+                  <button type="button" class="review-star" role="radio" aria-checked="true" data-rating="4" aria-label="4 stars">★</button>
+                  <button type="button" class="review-star" role="radio" aria-checked="true" data-rating="5" aria-label="5 stars">★</button>
+                </div>
               </div>
               <div class="form-group">
                 <label class="form-label" for="rev-title">Headline</label>
@@ -73,7 +74,17 @@
         <section class="card mt-4">
           <div class="card-header">
             <h3>All Student Reviews</h3>
-            <input id="rev-search" class="form-control" style="max-width:260px;" type="search" placeholder="Search reviews..." />
+            <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+              <select id="rev-filter" class="form-control" style="width:auto;" aria-label="Filter reviews by rating">
+                <option value="">All ratings</option>
+                <option value="5">5 stars</option>
+                <option value="4">4 stars</option>
+                <option value="3">3 stars</option>
+                <option value="2">2 stars</option>
+                <option value="1">1 star</option>
+              </select>
+              <input id="rev-search" class="form-control" style="max-width:260px;" type="search" placeholder="Search reviews..." />
+            </div>
           </div>
           <div id="all-reviews-list" class="reviews-grid"></div>
         </section>

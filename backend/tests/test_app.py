@@ -101,6 +101,34 @@ def test_health_and_frontend_pages(client: TestClient):
     assert "stats" in ov.json()
 
 
+def test_public_feedback_accepts_optional_rating(client: TestClient):
+    rated = client.post(
+        "/api/v1/feedback",
+        json={
+            "sender_name": "Feedback Learner",
+            "sender_email": "feedback@example.com",
+            "category": "bug",
+            "subject": "Playback issue",
+            "message": "The player should retain the selected position.",
+            "rating": 4,
+        },
+    )
+    assert rated.status_code == 201
+
+    invalid = client.post(
+        "/api/v1/feedback",
+        json={
+            "sender_name": "Feedback Learner",
+            "sender_email": "feedback@example.com",
+            "category": "bug",
+            "subject": "Playback issue",
+            "message": "The player should retain the selected position.",
+            "rating": 8,
+        },
+    )
+    assert invalid.status_code == 422
+
+
 def test_health_does_not_require_authentication(health_client: TestClient):
     response = health_client.get("/health")
 
@@ -222,6 +250,10 @@ def test_auth_dob_minor_validation_and_reset(client: TestClient):
 
 def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     async def transcribe_test_video(_source_url):
+        if "unavailable" in _source_url:
+            from app.services.transcription_service import YouTubeVideoUnavailable
+
+            raise YouTubeVideoUnavailable("YouTube video is unavailable.")
         if "shortclipid" in _source_url:
             return [{
                 "sequence_no": 0,
@@ -281,10 +313,10 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
 
     monkeypatch.setattr("app.api.v1.videos.transcribe_youtube", transcribe_test_video)
 
-    async def no_youtube_metadata(_source_url):
-        return {}
+    async def unavailable_youtube_metadata(_source_url):
+        raise RuntimeError("YouTube metadata is temporarily unavailable.")
 
-    monkeypatch.setattr("app.api.v1.videos.fetch_youtube_video_info", no_youtube_metadata)
+    monkeypatch.setattr("app.api.v1.videos.fetch_youtube_video_info", unavailable_youtube_metadata)
 
     async def fake_playlist(_source_url, _max_videos):
         return {
@@ -340,6 +372,8 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
         json={"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
     )
     assert yt.status_code == 201
+    assert yt.json()["video"]["processing_status"] == "processing"
+    assert "saved" in yt.json()["message"].lower()
     video_id = yt.json()["video"]["id"]
 
     duplicate_yt = client.post(
@@ -389,6 +423,9 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     )
     assert duplicate_playlist.status_code == 201
     assert duplicate_playlist.json()["imported_count"] == 0
+    assert [item["id"] for item in duplicate_playlist.json()["items"]] == [
+        item["id"] for item in imported
+    ]
 
     short_video = client.post(
         "/api/v1/videos/youtube",
@@ -404,6 +441,19 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     ).json()["segments"]
     assert len(short_segments) == 1
     assert short_segments[0]["end_seconds"] == 90
+
+    unavailable_video = client.post(
+        "/api/v1/videos/youtube",
+        headers=headers,
+        json={"url": "https://youtu.be/unavailable"},
+    )
+    assert unavailable_video.status_code == 201
+    unavailable_video_id = unavailable_video.json()["video"]["id"]
+    unavailable_video_data = client.get(
+        f"/api/v1/videos/{unavailable_video_id}", headers=headers
+    )
+    assert unavailable_video_data.status_code == 200
+    assert unavailable_video_data.json()["processing_status"] == "failed"
     saved_position = client.put(
         f"/api/v1/videos/{short_video_id}/position",
         headers=headers,
@@ -531,5 +581,9 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     unavailable_video_id = unavailable.json()["video"]["id"]
     unavailable_job_id = unavailable.json()["job_id"]
 
-    assert client.get(f"/api/v1/videos/{unavailable_video_id}", headers=headers).status_code == 404
-    assert client.get(f"/api/v1/jobs/{unavailable_job_id}", headers=headers).status_code == 404
+    unavailable_record = client.get(f"/api/v1/videos/{unavailable_video_id}", headers=headers)
+    assert unavailable_record.status_code == 200
+    assert unavailable_record.json()["processing_status"] == "failed"
+    unavailable_job = client.get(f"/api/v1/jobs/{unavailable_job_id}", headers=headers)
+    assert unavailable_job.status_code == 200
+    assert unavailable_job.json()["status"] == "failed"

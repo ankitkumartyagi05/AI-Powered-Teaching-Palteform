@@ -821,6 +821,14 @@ async function init() {
       onBoundClamped: (msg) => showToast(msg, "warning"),
     });
     await player.mount();
+    if (params.get("imported") === "1") {
+      showToast(
+        currentVideo.processing_status === "ready"
+          ? "Lecture imported. The player and study workspace are ready."
+          : "Lecture imported. The player is ready; transcript-based study tools will appear after processing.",
+        currentVideo.processing_status === "ready" ? "success" : "info",
+      );
+    }
     if (selectedTopicId) await selectTopic(selectedTopicId);
     if (currentVideo.processing_status === "processing" || currentVideo.processing_status === "queued" || currentVideo.processing_status === "uploading") {
       startProcessingPolling();

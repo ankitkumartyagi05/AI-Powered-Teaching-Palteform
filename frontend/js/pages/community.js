@@ -16,7 +16,8 @@ import { showToast } from "../components/toast.js";
 async function loadAllReviews(search = "") {
   const host = document.getElementById("all-reviews-list");
   try {
-    const res = await listReviews({ search, limit: 30 });
+    const rating = document.getElementById("rev-filter")?.value || "";
+    const res = await listReviews({ rating, search, limit: 30 });
     const items = res?.items || [];
     host.innerHTML = items.length
       ? items
@@ -65,8 +66,14 @@ async function loadMessages() {
 
     host.querySelectorAll("[data-mark-read]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        await markMessageRead(btn.getAttribute("data-mark-read"));
-        loadMessages();
+        btn.disabled = true;
+        try {
+          await markMessageRead(btn.getAttribute("data-mark-read"));
+          await loadMessages();
+        } catch (err) {
+          showToast(err.message || "Could not mark message as read.", "error");
+          btn.disabled = false;
+        }
       });
     });
   } catch {
@@ -79,10 +86,26 @@ async function init() {
   if (!user) return;
   mountAppShell({ activeNav: "community", pageTitle: "Reviews & Support" });
 
+  const ratingInput = document.getElementById("rev-rating");
+  const starButtons = Array.from(document.querySelectorAll(".review-star"));
+  function setRating(rating) {
+    const value = Math.max(1, Math.min(5, Number(rating) || 5));
+    ratingInput.value = String(value);
+    starButtons.forEach((button) => {
+      const selected = Number(button.dataset.rating) <= value;
+      button.classList.toggle("is-active", selected);
+      button.setAttribute("aria-checked", String(Number(button.dataset.rating) === value));
+    });
+  }
+  starButtons.forEach((button) => {
+    button.addEventListener("click", () => setRating(button.dataset.rating));
+  });
+  setRating(5);
+
   try {
     const mine = await getMyReview();
     if (mine) {
-      document.getElementById("rev-rating").value = String(mine.rating);
+      setRating(mine.rating);
       document.getElementById("rev-title").value = mine.title || "";
       document.getElementById("rev-role").value = mine.institution_or_role || "";
       document.getElementById("rev-comment").value = mine.comment || "";
@@ -92,6 +115,9 @@ async function init() {
 
   document.getElementById("review-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const button = document.getElementById("rev-save-btn");
+    button.disabled = true;
+    button.classList.add("is-loading");
     try {
       await submitReview({
         rating: Number(document.getElementById("rev-rating").value),
@@ -101,9 +127,12 @@ async function init() {
       });
       document.getElementById("rev-delete-btn").classList.remove("hidden");
       showToast("Review saved!");
-      loadAllReviews();
+      await loadAllReviews(document.getElementById("rev-search")?.value || "");
     } catch (err) {
       showToast(err.message || "Failed to save review.", "error");
+    } finally {
+      button.disabled = false;
+      button.classList.remove("is-loading");
     }
   });
 
@@ -111,6 +140,7 @@ async function init() {
     try {
       await deleteMyReview();
       document.getElementById("review-form").reset();
+      setRating(5);
       document.getElementById("rev-delete-btn").classList.add("hidden");
       showToast("Review deleted.");
       loadAllReviews();
@@ -121,6 +151,8 @@ async function init() {
 
   document.getElementById("support-msg-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const button = e.target.querySelector("button[type='submit']");
+    button.disabled = true;
     try {
       await sendMessage({
         subject: document.getElementById("msg-subject").value.trim(),
@@ -128,13 +160,18 @@ async function init() {
       });
       e.target.reset();
       showToast("Support message sent!");
-      loadMessages();
+      await loadMessages();
     } catch (err) {
       showToast(err.message || "Failed to send message.", "error");
+    } finally {
+      button.disabled = false;
     }
   });
 
   document.getElementById("rev-search")?.addEventListener("input", (e) => loadAllReviews(e.target.value));
+  document.getElementById("rev-filter")?.addEventListener("change", () =>
+    loadAllReviews(document.getElementById("rev-search")?.value || "")
+  );
   loadAllReviews();
   loadMessages();
 }

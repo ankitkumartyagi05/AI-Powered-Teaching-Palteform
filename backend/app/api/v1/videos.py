@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlparse
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -194,8 +194,13 @@ async def _process_video(
             job.attempt_count += 1
         await db.commit()
     except YouTubeVideoUnavailable:
-        await db.execute(delete(ProcessingJob).where(ProcessingJob.video_id == video.id))
-        await db.delete(video)
+        video.processing_status = "failed"
+        if job:
+            job.status = "failed"
+            job.stage = "transcribing"
+            job.progress_percent = 0
+            job.error_code = "youtube_video_unavailable"
+            job.attempt_count += 1
         await db.commit()
         invalidate_dashboard_cache(user_id)
         return
@@ -430,17 +435,12 @@ async def add_youtube_video(
             "duplicate": True,
         }
 
-    try:
-        details = await fetch_youtube_video_info(source_url)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    title = details.get("title") or f"YouTube Lecture ({vid_id[:16]})"
+    title = f"YouTube Lecture ({vid_id})"
     video = Video(
         user_id=user.id,
         source_type="youtube",
         source_url=source_url,
         title=title,
-        duration_seconds=details.get("duration_seconds"),
         processing_status="processing",
     )
     db.add(video)
@@ -462,7 +462,7 @@ async def add_youtube_video(
     return {
         "video": _video_dict(video),
         "job_id": job.id,
-        "message": "Lecture import started. Topics will appear after transcription completes.",
+        "message": "Lecture saved. Opening the player while transcript processing continues.",
     }
 
 
@@ -495,6 +495,7 @@ async def add_youtube_playlist(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     items = []
+    new_items = []
     prefix = (payload.course_prefix or "").strip()
     seen_video_ids = set()
     for entry in playlist["videos"]:
@@ -516,6 +517,7 @@ async def add_youtube_playlist(
             )
         ).scalar_one_or_none()
         if existing:
+            items.append(_video_dict(existing))
             continue
         video = Video(
             user_id=user.id,
@@ -537,17 +539,19 @@ async def add_youtube_playlist(
             idempotency_key=f"yt-{video.id}-{uuid.uuid4().hex[:8]}",
         )
         db.add(job)
-        items.append(_video_dict(video))
+        item = _video_dict(video)
+        items.append(item)
+        new_items.append(item)
 
     await db.commit()
-    for item in items:
+    for item in new_items:
         background_tasks.add_task(_process_video, db, item["id"], user.id)
     invalidate_dashboard_cache(user.id)
     return {
         "playlist_title": playlist["title"],
-        "imported_count": len(items),
+        "imported_count": len(new_items),
         "items": items,
-        "message": f"Imported {len(items)} videos. Lecture processing has started.",
+        "message": f"Saved {len(new_items)} new videos; {len(items) - len(new_items)} were already in My Lectures.",
     }
 
 

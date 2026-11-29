@@ -225,8 +225,9 @@ async def mark_read(message_id: str, user: User = Depends(get_current_user), db:
             select(PlatformMessage).where(PlatformMessage.id == message_id, PlatformMessage.recipient_id == user.id)
         )
     ).scalar_one_or_none()
-    if msg:
-        msg.is_read = True
-        await db.commit()
+    if not msg:
+        raise HTTPException(status_code=404, detail="Message not found.")
+    msg.is_read = True
+    await db.commit()
     return {"message": "Marked as read."}
 

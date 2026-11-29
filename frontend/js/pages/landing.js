@@ -58,6 +58,9 @@ document.getElementById("public-feedback-form")?.addEventListener("submit", asyn
       sender_name: document.getElementById("fb-name").value.trim(),
       sender_email: document.getElementById("fb-email").value.trim(),
       category: document.getElementById("fb-category").value,
+      rating: document.getElementById("fb-rating").value
+        ? Number(document.getElementById("fb-rating").value)
+        : null,
       subject: document.getElementById("fb-subject").value.trim(),
       message: document.getElementById("fb-message").value.trim(),
     });

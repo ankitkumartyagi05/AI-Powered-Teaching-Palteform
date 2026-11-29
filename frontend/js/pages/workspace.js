@@ -8,7 +8,6 @@ import {
   getTranscript,
   getSegments,
   lockSegmentHour,
-  completeSegment,
   updateVideoPosition,
 } from "../api/videos.js";
 import {
@@ -64,8 +63,6 @@ let activeSlot = {
   targetDuration: SLOT_TARGET_SECONDS,
   isCustom: false,
   isCompleted: false,
-  autoCompleteTriggered: false,
-  completionInFlight: false,
   watchedSeconds: 0,
 };
 
@@ -112,9 +109,9 @@ function updateSlotUI(currentVideoTime = 0) {
     timerDisplay.innerHTML = `${formatMMSS(contentWatched)} <span style="font-size:1rem; font-weight:500; color:var(--text-muted);">/ ${formatMMSS(target)}</span>`;
   }
   if (targetLabel) targetLabel.textContent = formatMMSS(target);
-  if (subtext) subtext.textContent = `Content target: ${formatMMSS(target)} • Automatically marks done when finished`;
+  if (subtext) subtext.textContent = "Study session progress comes from actual playback; complete every topic to unlock the next session.";
   if (pctDisplay) {
-    pctDisplay.textContent = `${pct}% Completed`;
+    pctDisplay.textContent = `${pct}% Watched`;
   }
   if (fill) {
     fill.style.width = `${pct}%`;
@@ -137,7 +134,7 @@ function updateSlotUI(currentVideoTime = 0) {
     topicsStatus.textContent = `${doneTopics.length} of ${slotTopics.length} topics completed`;
   }
 
-  if (activeSlot.isCompleted || pct >= 100) {
+  if (activeSlot.isCompleted || (activeSlot.isCustom && pct >= 100)) {
     if (badge) {
       badge.className = "badge badge-success";
       badge.textContent = "✓ Completed";
@@ -150,63 +147,6 @@ function updateSlotUI(currentVideoTime = 0) {
   }
 }
 
-async function triggerAutoSlotCompletion(hour) {
-  if (activeSlot.autoCompleteTriggered || activeSlot.completionInFlight) return;
-  activeSlot.completionInFlight = true;
-  const startS = activeSlot.startSeconds || 0;
-  const target = activeSlot.targetDuration || SLOT_TARGET_SECONDS;
-  const endS = startS + target;
-  try {
-    if (hour) {
-      const updated = await completeSegment(videoId, hour);
-      segmentsData = updated;
-    } else {
-      const covered = topics.filter(
-        (topic) => Number(topic.start_seconds || 0) < endS && Number(topic.end_seconds || 0) > startS
-      );
-      await Promise.all(
-        covered.map((topic) =>
-          updateTopicProgress(topic.id, {
-            watched_seconds: Number(topic.watched_seconds || 0),
-            completion_percent: 100,
-            completed_manually: false,
-            last_position_seconds: Math.floor(Number(topic.end_seconds || 0)),
-          })
-        )
-      );
-    }
-  } catch (err) {
-    activeSlot.completionInFlight = false;
-    showToast(err.message || "Could not save completed study session.", "error");
-    return;
-  }
-
-  activeSlot.completionInFlight = false;
-  activeSlot.autoCompleteTriggered = true;
-  activeSlot.isCompleted = true;
-  topics.forEach((topic) => {
-    if (Number(topic.start_seconds || 0) < endS && Number(topic.end_seconds || 0) > startS) {
-      topic.completion_percent = 100;
-      topic.completed_manually = false;
-    }
-  });
-  renderTopics();
-  const compAlert = document.getElementById("slot-completed-alert");
-  if (compAlert) compAlert.classList.remove("hidden");
-  updateSlotUI();
-  await refreshSegments();
-  if (hour) {
-    showToast(
-      lockedHour
-        ? `Study Session ${hour} completed. Moving to Session ${lockedHour}.`
-        : "All study sessions are complete. You finished the full lecture!",
-      "success",
-    );
-  } else {
-    showToast("Custom study slot completed and saved.", "success");
-  }
-}
-
 function syncActiveSlotToSession(hour, seg) {
   activeSlot.hour = hour || 1;
   activeSlot.startSeconds = seg ? Number(seg.start_seconds || 0) : ((hour - 1) * SLOT_TARGET_SECONDS);
@@ -214,8 +154,6 @@ function syncActiveSlotToSession(hour, seg) {
   activeSlot.targetDuration = Math.min(SLOT_TARGET_SECONDS, Math.max(1, sessionEnd - activeSlot.startSeconds));
   activeSlot.isCustom = false;
   activeSlot.isCompleted = Boolean(seg?.is_completed);
-  activeSlot.autoCompleteTriggered = Boolean(seg?.is_completed);
-  activeSlot.completionInFlight = false;
   const slotEnd = activeSlot.startSeconds + SLOT_TARGET_SECONDS;
   const slotTopics = topics.filter(
     (topic) => Number(topic.start_seconds || 0) < slotEnd && Number(topic.end_seconds || 0) > activeSlot.startSeconds
@@ -328,8 +266,12 @@ window.addEventListener("popstate", () => {
 function renderSegments() {
   const strip = document.getElementById("segment-strip");
   const segments = segmentsData?.segments || [];
+  document.getElementById("study-slot-card")?.classList.toggle("hidden", !segments.length);
   if (!segments.length) {
-    strip.innerHTML = `<span class="text-muted">Study sessions appear once processing finishes.</span>`;
+    const processing = ["queued", "uploading", "processing"].includes(currentVideo?.processing_status);
+    strip.innerHTML = processing
+      ? `<span class="text-muted">Study sessions will be available when lecture processing creates topics.</span>`
+      : `<span class="text-muted">No study sessions are available because this lecture has no processed topics.</span>`;
     return;
   }
 
@@ -372,11 +314,33 @@ function renderSegments() {
 function renderTopics() {
   const host = document.getElementById("topics-list");
   renderTopicSelector();
+  const bindProcessingRetry = () => {
+    host.querySelector("#btn-retry-processing")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      setButtonLoading(button, true, "Retrying…");
+      try {
+        const result = await processVideo(videoId);
+        currentVideo.processing_status = result.status || "processing";
+        renderTopics();
+        renderSegments();
+        startProcessingPolling();
+        showToast("Lecture processing restarted.", "success");
+      } catch (err) {
+        setButtonLoading(button, false, "Retry processing");
+        showToast(err.message || "Could not restart lecture processing.", "error");
+      }
+    });
+  };
   if (!topics.length) {
     const processing = ["queued", "uploading", "processing"].includes(currentVideo?.processing_status);
-    host.innerHTML = processing
-      ? `<div class="alert alert-info"><span class="status-pulse-dot"></span> ✨ Turning your lecture into bite-size topics… <div style="font-size:0.8rem; margin-top:0.35rem;">Quick brain break: try to predict the next idea before it appears.</div></div>`
-      : `<p class="text-muted">${currentVideo?.processing_status === "failed" ? "Processing failed. Check the source and try again." : currentVideo?.processing_status === "unavailable" ? "The source link is unavailable; its lecture and study data were deleted." : "No topics extracted yet."}</p>`;
+    if (processing) {
+      host.innerHTML = `<div class="alert alert-info"><span class="status-pulse-dot"></span> Turning your lecture into study topics…</div>`;
+    } else if (currentVideo?.processing_status === "failed") {
+      host.innerHTML = `<div class="alert alert-danger">Lecture processing failed. Retry when the source or connection is available.<div class="mt-2"><button type="button" class="btn btn-primary btn-sm" id="btn-retry-processing">Retry processing</button></div></div>`;
+      bindProcessingRetry();
+    } else {
+      host.innerHTML = `<p class="text-muted">${currentVideo?.processing_status === "unavailable" ? "The source link is unavailable; its lecture and study data were deleted." : "No topics were generated for this lecture."}</p>`;
+    }
     updateLectureProgressBar();
     return;
   }
@@ -388,6 +352,12 @@ function renderTopics() {
       const isSelected = t.id === selectedTopicId;
       const duration = Math.max(0, Math.round(Number(t.end_seconds || 0) - Number(t.start_seconds || 0)));
       const status = pct >= 99.9 ? "Completed" : pct > 0 ? `${pct}% complete` : "Not started";
+      const currentSegment = (segmentsData?.segments || []).find(
+        (segment) =>
+          Number(t.start_seconds) < Number(segment.end_seconds) &&
+          Number(t.end_seconds) > Number(segment.start_seconds),
+      );
+      const canComplete = Boolean(lockedHour && currentSegment?.hour === lockedHour);
       return `
         <div class="topic-item ${isSelected ? "active" : ""}" data-topic-id="${escapeHtml(t.id)}" role="button" tabindex="0" aria-current="${isSelected ? "true" : "false"}">
           <div style="display:flex; justify-content:space-between; gap:0.5rem; align-items:flex-start;">
@@ -395,7 +365,7 @@ function renderTopics() {
               <strong>${escapeHtml(t.title)}</strong>
               <div class="text-muted" style="font-size:0.78rem;">${formatTimestamp(t.start_seconds)} – ${formatTimestamp(t.end_seconds)} · ${formatMMSS(duration)}</div>
             </div>
-            <button type="button" class="btn btn-sm ${pct >= 100 ? "btn-success" : "btn-secondary"}" data-complete-topic="${escapeHtml(t.id)}">
+            <button type="button" class="btn btn-sm ${pct >= 100 ? "btn-success" : "btn-secondary"}" data-complete-topic="${escapeHtml(t.id)}" ${pct >= 99.9 || !canComplete ? "disabled" : ""}>
               ${pct >= 100 ? "✓ Done" : "Mark Done"}
             </button>
           </div>
@@ -405,6 +375,13 @@ function renderTopics() {
         </div>`;
     })
     .join("");
+  if (currentVideo?.processing_status === "failed") {
+    host.insertAdjacentHTML(
+      "afterbegin",
+      `<div class="alert alert-danger">Some lecture processing failed. Existing topics remain available; retry to complete processing.<div class="mt-2"><button type="button" class="btn btn-primary btn-sm" id="btn-retry-processing">Retry processing</button></div></div>`,
+    );
+    bindProcessingRetry();
+  }
 
   updateLectureProgressBar();
 
@@ -696,8 +673,8 @@ async function refreshSegments() {
       if (nextTopic) await selectTopic(nextTopic.id);
       else if (activeSeg) player?.seekTo(activeSeg.start_seconds);
     }
-  } catch {
-    // Non-fatal if video still processing
+  } catch (err) {
+    showToast(err.message || "Could not refresh study session progress.", "error");
   }
 }
 
@@ -712,6 +689,8 @@ function startProcessingPolling() {
       if (latestVideo.processing_status === "failed") {
         window.clearInterval(processingPollTimer);
         processingPollTimer = null;
+        renderTopics();
+        renderSegments();
         showToast("Lecture processing failed. Check the video source and retry processing.", "error");
         return;
       }
@@ -762,6 +741,7 @@ function hostUnavailable() {
   currentVideo = { processing_status: "unavailable" };
   topics = [];
   renderTopics();
+  renderSegments();
 }
 
 function getCurrentSessionSegment(data = segmentsData) {
@@ -846,14 +826,21 @@ async function init() {
         const currentTime = player?.getCurrentTime() || 0;
         if (timeEl) timeEl.textContent = `${formatTimestamp(currentTime)} / ${formatTimestamp(duration)}`;
       },
-      onTimeUpdate: async (t) => {
+      onPlaybackStateChange: (isPlaying) => {
+        if (!isPlaying) lastObservedTime = null;
+      },
+      onSeek: () => {
+        lastObservedTime = null;
+      },
+      onTimeUpdate: async (t, playback = {}) => {
         const duration = player?.getDuration() || currentVideo.duration_seconds;
         document.getElementById("ws-video-time").textContent = duration
           ? `${formatTimestamp(t)} / ${formatTimestamp(duration)}`
           : formatTimestamp(t);
 
-        const previousTime = lastObservedTime;
-        lastObservedTime = t;
+        const isPlaying = playback.isPlaying === true && document.visibilityState === "visible";
+        const previousTime = isPlaying ? lastObservedTime : null;
+        lastObservedTime = isPlaying ? t : null;
         const delta = previousTime !== null && t > previousTime && t - previousTime <= 2.5 ? t - previousTime : 0;
         const slotStart = activeSlot.startSeconds;
         const slotEnd = slotStart + activeSlot.targetDuration;
@@ -864,6 +851,11 @@ async function init() {
             (topic) => t > Number(topic.start_seconds || 0) && t <= Number(topic.end_seconds || 0)
           );
           if (watchedTopic) {
+            if (watchedTopic.id !== selectedTopicId) {
+              selectTopic(watchedTopic.id, { seek: false }).catch((err) => {
+                showToast(err.message || "Could not follow the current lecture topic.", "error");
+              });
+            }
             const watchedInTopic = Math.max(
               0,
               Math.min(t, Number(watchedTopic.end_seconds || 0)) -
@@ -873,12 +865,6 @@ async function init() {
           }
         }
         updateSlotUI(t);
-        if (
-          !activeSlot.autoCompleteTriggered &&
-          activeSlot.watchedSeconds >= activeSlot.targetDuration - 1
-        ) {
-          await triggerAutoSlotCompletion(activeSlot.hour);
-        }
 
         if (Math.abs(t - lastSavedPos) >= 10) {
           lastSavedPos = t;
@@ -935,8 +921,6 @@ async function init() {
       : SLOT_TARGET_SECONDS;
     activeSlot.isCustom = true;
     activeSlot.isCompleted = false;
-    activeSlot.autoCompleteTriggered = false;
-    activeSlot.completionInFlight = false;
     activeSlot.watchedSeconds = 0;
 
     const nameEl = document.getElementById("slot-name-label");

@@ -1,6 +1,7 @@
 import uuid
 import asyncio
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
@@ -37,6 +38,7 @@ from app.services.ai_service import (
     generate_learning_content,
     parse_quiz_questions,
 )
+from app.services.segment_service import build_segments_payload
 
 router = APIRouter(tags=["study"])
 logger = logging.getLogger(__name__)
@@ -204,11 +206,37 @@ async def update_topic_progress(
     db: AsyncSession = Depends(get_db),
 ):
     topic = await _owned_topic(topic_id, user.id, db)
+    video = (
+        await db.execute(select(Video).where(Video.id == topic.video_id, Video.user_id == user.id))
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+
     prog = (
         await db.execute(
             select(TopicProgress).where(TopicProgress.user_id == user.id, TopicProgress.topic_id == topic_id)
         )
     ).scalar_one_or_none()
+    if prog and float(prog.completion_percent or 0) >= 99.9:
+        return {"topic_id": topic_id, "completion_percent": float(prog.completion_percent)}
+
+    state = await build_segments_payload(db, video, user.id)
+    locked_hour = state.get("locked_hour")
+    segment = next(
+        (item for item in state.get("segments", []) if item["hour"] == locked_hour),
+        None,
+    )
+    if not segment:
+        raise HTTPException(status_code=409, detail="No unfinished study session is available.")
+    if not (
+        float(topic.start_seconds) < float(segment["end_seconds"])
+        and float(topic.end_seconds) > float(segment["start_seconds"])
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Complete Study Session {locked_hour} before updating this topic.",
+        )
+
     if not prog:
         prog = TopicProgress(
             user_id=user.id,
@@ -219,11 +247,26 @@ async def update_topic_progress(
             last_position_seconds=0,
         )
         db.add(prog)
-    was_completed = float(prog.completion_percent or 0) >= 99.9
-    prog.watched_seconds = max(prog.watched_seconds, payload.watched_seconds)
-    prog.completion_percent = max(float(prog.completion_percent or 0), payload.completion_percent)
-    prog.completed_manually = prog.completed_manually or (payload.completed_manually and not was_completed)
-    prog.last_position_seconds = payload.last_position_seconds
+    topic_duration = max(1, math.ceil(float(topic.end_seconds) - float(topic.start_seconds)))
+    prog.watched_seconds = min(
+        topic_duration,
+        max(int(prog.watched_seconds or 0), payload.watched_seconds),
+    )
+    if payload.completed_manually:
+        prog.completion_percent = 100.0
+        prog.completed_manually = True
+    elif prog.watched_seconds >= topic_duration - 1:
+        prog.completion_percent = 100.0
+    else:
+        derived_percent = (prog.watched_seconds / topic_duration) * 100
+        prog.completion_percent = max(
+            float(prog.completion_percent or 0),
+            min(99.9, derived_percent),
+        )
+    prog.last_position_seconds = min(
+        max(0, payload.last_position_seconds),
+        math.ceil(float(topic.end_seconds)),
+    )
     await db.commit()
     return {"topic_id": topic_id, "completion_percent": float(prog.completion_percent)}
 

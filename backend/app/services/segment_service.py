@@ -9,10 +9,28 @@ SEGMENT_SECONDS = 1800  # Half hour (30 minutes) focus sessions
 
 
 async def build_segments_payload(db: AsyncSession, video: Video, user_id: str) -> Dict:
-    duration = max(0, int(video.duration_seconds or 0))
     topics = (
         await db.execute(select(Topic).where(Topic.video_id == video.id).order_by(Topic.sort_order))
     ).scalars().all()
+    duration = max(
+        max(0, int(video.duration_seconds or 0)),
+        math.ceil(max((float(topic.end_seconds) for topic in topics), default=0)),
+    )
+    if not topics:
+        if video.locked_hour is not None:
+            video.locked_hour = None
+            await db.commit()
+        return {
+            "video_id": video.id,
+            "duration_seconds": duration,
+            "segment_duration_seconds": SEGMENT_SECONDS,
+            "locked_hour": None,
+            "segments": [],
+            "total_topics": 0,
+            "completed_topics": 0,
+            "lecture_completion_percent": 0.0,
+        }
+
     if topics:
         progress_rows = (
             await db.execute(
@@ -53,7 +71,7 @@ async def build_segments_payload(db: AsyncSession, video: Video, user_id: str) -
                 "topic_count": len(seg_topics),
                 "completed_topic_count": completed_topics,
                 "completion_percent": pct,
-                "is_completed": bool(seg_topics and completed_topics == len(seg_topics)),
+                "is_completed": completed_topics == len(seg_topics),
             }
         )
 

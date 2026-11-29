@@ -502,6 +502,13 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     )
     assert upload_init.status_code == 200
     upload_session = upload_init.json()
+    empty_sessions = client.get(
+        f"/api/v1/videos/{upload_session['video_id']}/segments",
+        headers=headers,
+    )
+    assert empty_sessions.status_code == 200
+    assert empty_sessions.json()["segments"] == []
+    assert empty_sessions.json()["locked_hour"] is None
     upload_direct = client.post(
         f"/api/v1/videos/uploads/direct?object_key={upload_session['object_key']}",
         headers=headers,
@@ -724,25 +731,93 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     assert missing_ai_config.status_code == 503
     assert "GEMINI_API_KEY" in missing_ai_config.json()["detail"]
 
-    # Completing a session locks the next one; the final session unlocks the full lecture.
+    # A client-reported 100% without playback or explicit completion is not enough.
+    forged_completion = client.put(
+        f"/api/v1/topics/{topics[0]['id']}/progress",
+        headers=headers,
+        json={
+            "watched_seconds": 0,
+            "completion_percent": 100,
+            "completed_manually": False,
+            "last_position_seconds": int(topics[0]["start_seconds"]),
+        },
+    )
+    assert forged_completion.status_code == 200
+    assert forged_completion.json()["completion_percent"] == 0
+
+    # A session cannot be completed by playback duration or by skipping its topics.
+    incomplete = client.post(f"/api/v1/videos/{video_id}/segments/1/complete", headers=headers)
+    assert incomplete.status_code == 409
+    future_topic = client.put(
+        f"/api/v1/topics/{topics[1]['id']}/progress",
+        headers=headers,
+        json={
+            "watched_seconds": 0,
+            "completion_percent": 100,
+            "completed_manually": True,
+            "last_position_seconds": int(topics[1]["end_seconds"]),
+        },
+    )
+    assert future_topic.status_code == 409
+
+    # Completing each topic unlocks the next session; repeating completion is safe.
+    first_topic_done = client.put(
+        f"/api/v1/topics/{topics[0]['id']}/progress",
+        headers=headers,
+        json={
+            "watched_seconds": 0,
+            "completion_percent": 100,
+            "completed_manually": True,
+            "last_position_seconds": int(topics[0]["end_seconds"]),
+        },
+    )
+    assert first_topic_done.status_code == 200
     complete_res = client.post(f"/api/v1/videos/{video_id}/segments/1/complete", headers=headers)
     assert complete_res.status_code == 200
     comp_data = complete_res.json()
     assert comp_data["segments"][0]["is_completed"] is True
     assert comp_data["segments"][0]["completion_percent"] == 100.0
     assert comp_data["locked_hour"] == 2
+    duplicate_complete = client.post(
+        f"/api/v1/videos/{video_id}/segments/1/complete",
+        headers=headers,
+    )
+    assert duplicate_complete.status_code == 200
+    assert duplicate_complete.json()["locked_hour"] == 2
     skip_ahead = client.post(
         f"/api/v1/videos/{video_id}/segments/lock",
         headers=headers,
         json={"hour": 3},
     )
     assert skip_ahead.status_code == 409
+    second_topic_done = client.put(
+        f"/api/v1/topics/{topics[1]['id']}/progress",
+        headers=headers,
+        json={
+            "watched_seconds": 0,
+            "completion_percent": 100,
+            "completed_manually": True,
+            "last_position_seconds": int(topics[1]["end_seconds"]),
+        },
+    )
+    assert second_topic_done.status_code == 200
     second_complete = client.post(
         f"/api/v1/videos/{video_id}/segments/2/complete",
         headers=headers,
     )
     assert second_complete.status_code == 200
     assert second_complete.json()["locked_hour"] == 3
+    final_topic_done = client.put(
+        f"/api/v1/topics/{topics[2]['id']}/progress",
+        headers=headers,
+        json={
+            "watched_seconds": 0,
+            "completion_percent": 100,
+            "completed_manually": True,
+            "last_position_seconds": int(topics[2]["end_seconds"]),
+        },
+    )
+    assert final_topic_done.status_code == 200
     final_complete = client.post(
         f"/api/v1/videos/{video_id}/segments/3/complete",
         headers=headers,

@@ -24,13 +24,15 @@ function ensureYouTubeApi() {
 }
 
 export class LecturePlayer {
-  constructor({ viewportEl, video, startSeconds = 0, playbackRate = 1.0, onTimeUpdate, onDurationChange, onBoundClamped, onError }) {
+  constructor({ viewportEl, video, startSeconds = 0, playbackRate = 1.0, onTimeUpdate, onDurationChange, onPlaybackStateChange, onSeek, onBoundClamped, onError }) {
     this.viewportEl = viewportEl;
     this.video = video;
     this.startSeconds = Math.max(0, Number(startSeconds) || 0);
     this.playbackRate = Number(playbackRate) || 1.0;
     this.onTimeUpdate = onTimeUpdate;
     this.onDurationChange = onDurationChange;
+    this.onPlaybackStateChange = onPlaybackStateChange;
+    this.onSeek = onSeek;
     this.onBoundClamped = onBoundClamped;
     this.onError = onError;
     this.minBound = 0;
@@ -40,7 +42,20 @@ export class LecturePlayer {
     this.pollTimer = null;
     this.lastReportedDuration = 0;
     this.isReady = false;
+    this.isPlaying = false;
     this.pendingSeek = null;
+  }
+
+  setPlaying(isPlaying) {
+    if (this.isPlaying === isPlaying) return;
+    this.isPlaying = isPlaying;
+    this.onPlaybackStateChange?.(isPlaying);
+  }
+
+  playbackMetadata() {
+    return {
+      isPlaying: this.isPlaying && document.visibilityState === "visible",
+    };
   }
 
   notifyDuration() {
@@ -109,6 +124,15 @@ export class LecturePlayer {
       };
       this.onError?.(details[code] || "The imported video could not be played.");
     });
+    this.htmlVideo.addEventListener("playing", () => this.setPlaying(true));
+    this.htmlVideo.addEventListener("pause", () => this.setPlaying(false));
+    this.htmlVideo.addEventListener("waiting", () => this.setPlaying(false));
+    this.htmlVideo.addEventListener("stalled", () => this.setPlaying(false));
+    this.htmlVideo.addEventListener("ended", () => this.setPlaying(false));
+    this.htmlVideo.addEventListener("seeking", () => this.setPlaying(false));
+    this.htmlVideo.addEventListener("seeked", () => {
+      this.setPlaying(!this.htmlVideo.paused && this.htmlVideo.readyState >= 2);
+    });
     this.htmlVideo.addEventListener("loadedmetadata", () => {
       const duration = this.getDuration();
       this.notifyDuration();
@@ -124,8 +148,8 @@ export class LecturePlayer {
     });
     this.htmlVideo.addEventListener("timeupdate", () => {
       const t = this.htmlVideo.currentTime || 0;
-      this.enforceBounds(t);
-      if (this.onTimeUpdate) this.onTimeUpdate(t);
+      const clamped = this.enforceBounds(t);
+      if (!clamped && this.onTimeUpdate) this.onTimeUpdate(t, this.playbackMetadata());
     });
   }
 
@@ -152,6 +176,9 @@ export class LecturePlayer {
             };
             this.onError?.(details[event.data] || "The YouTube video could not be played.");
           },
+          onStateChange: (event) => {
+            this.setPlaying(event.data === YT.PlayerState.PLAYING);
+          },
           onReady: () => {
             this.notifyDuration();
             this.isReady = true;
@@ -168,8 +195,8 @@ export class LecturePlayer {
               if (!this.ytPlayer || typeof this.ytPlayer.getCurrentTime !== "function") return;
               this.notifyDuration();
               const t = this.ytPlayer.getCurrentTime() || 0;
-              this.enforceBounds(t);
-              if (this.onTimeUpdate) this.onTimeUpdate(t);
+              const clamped = this.enforceBounds(t);
+              if (!clamped && this.onTimeUpdate) this.onTimeUpdate(t, this.playbackMetadata());
             }, 500);
           },
         },
@@ -196,9 +223,12 @@ export class LecturePlayer {
       if (this.onBoundClamped) {
         this.onBoundClamped(`Locked to current session (ends at ${formatTimestamp(upperBound)}).`);
       }
+      return true;
     } else if (currentTime < this.minBound - 1.5) {
       this.seekTo(this.minBound);
+      return true;
     }
+    return false;
   }
 
   seekTo(seconds) {
@@ -209,6 +239,7 @@ export class LecturePlayer {
       this.minBound,
       upperBound !== null ? Math.min(seconds, upperBound) : seconds,
     );
+    this.onSeek?.(target);
     if (this.htmlVideo) {
       this.htmlVideo.currentTime = target;
     } else if (this.ytPlayer && typeof this.ytPlayer.seekTo === "function") {
@@ -243,6 +274,7 @@ export class LecturePlayer {
   }
 
   destroy() {
+    this.setPlaying(false);
     if (this.pollTimer) {
       window.clearInterval(this.pollTimer);
       this.pollTimer = null;

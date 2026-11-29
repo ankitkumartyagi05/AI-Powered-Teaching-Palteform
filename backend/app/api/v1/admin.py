@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,7 @@ from app.schemas.admin import (
     AdminReviewUpdateRequest,
     AdminUserUpdateRequest,
 )
+from app.services.email_service import EmailDeliveryError, send_community_response_email
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -118,6 +119,7 @@ async def list_feedback(_: User = Depends(require_admin), db: AsyncSession = Dep
             "category": f.category,
             "subject": f.subject,
             "message": f.message,
+            "admin_notes": f.admin_notes,
             "status": f.status,
             "created_at": f.created_at,
         }
@@ -142,8 +144,24 @@ async def update_feedback(
             fb.resolved_at = datetime.now(timezone.utc).replace(tzinfo=None)
     if payload.admin_notes is not None:
         fb.admin_notes = payload.admin_notes
+    if payload.response is not None:
+        fb.admin_notes = payload.response
     await db.commit()
-    return {"id": fb.id, "status": fb.status}
+    if payload.response is not None:
+        try:
+            await send_community_response_email(
+                fb.sender_email,
+                fb.sender_name,
+                fb.subject,
+                payload.response,
+                "feedback",
+            )
+        except EmailDeliveryError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Feedback response was saved, but its email could not be delivered. Retry the response to send it.",
+            ) from exc
+    return {"id": fb.id, "status": fb.status, "email_sent": payload.response is not None}
 
 
 @router.delete("/feedback/{feedback_id}")
@@ -184,16 +202,35 @@ async def update_review(
     _: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    rev = (await db.execute(select(Review).where(Review.id == review_id))).scalar_one_or_none()
-    if not rev:
+    record = (
+        await db.execute(
+            select(Review, User).join(User, User.id == Review.user_id).where(Review.id == review_id)
+        )
+    ).one_or_none()
+    if not record:
         raise HTTPException(status_code=404, detail="Review not found.")
+    rev, review_user = record
     if payload.is_approved is not None:
         rev.is_approved = payload.is_approved
     if payload.admin_reply is not None:
         rev.admin_reply = payload.admin_reply
         rev.admin_replied_at = datetime.now(timezone.utc).replace(tzinfo=None)
     await db.commit()
-    return {"id": rev.id, "is_approved": rev.is_approved}
+    if payload.admin_reply is not None:
+        try:
+            await send_community_response_email(
+                review_user.email,
+                review_user.display_name,
+                rev.title,
+                payload.admin_reply,
+                "review",
+            )
+        except EmailDeliveryError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Review reply was saved, but its email could not be delivered. Retry the reply to send it.",
+            ) from exc
+    return {"id": rev.id, "is_approved": rev.is_approved, "email_sent": payload.admin_reply is not None}
 
 
 @router.delete("/reviews/{review_id}")
@@ -248,7 +285,20 @@ async def reply_message(
     db.add(reply)
     orig.is_read = True
     await db.commit()
-    return {"id": reply.id, "message": "Reply sent."}
+    try:
+        await send_community_response_email(
+            orig.sender_email,
+            orig.sender_name,
+            reply.subject,
+            payload.body,
+            "support message",
+        )
+    except EmailDeliveryError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Support reply was saved, but its email could not be delivered. Retry the reply to send it.",
+        ) from exc
+    return {"id": reply.id, "message": "Reply sent.", "email_sent": True}
 
 
 @router.patch("/messages/{message_id}/read")

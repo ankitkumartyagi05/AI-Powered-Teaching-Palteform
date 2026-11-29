@@ -11,6 +11,16 @@
   <link rel="stylesheet" href="../css/pages.css" />
 </head>
 <body>
+  <div id="import-loading-overlay" class="import-loading-overlay hidden" role="status" aria-live="polite" aria-hidden="true">
+    <div class="import-loading-card">
+      <div class="import-loading-spinner" aria-hidden="true"></div>
+      <p class="import-loading-eyebrow">LECTURE IMPORT</p>
+      <h2 id="import-loading-title">Saving your lecture…</h2>
+      <p id="import-loading-message">Waiting for the server to confirm the import. This can take longer on a slow connection.</p>
+      <div class="import-loading-track" aria-hidden="true"><span></span></div>
+      <p class="import-loading-footnote">We’ll open the lecture player as soon as the server confirms the video is saved.</p>
+    </div>
+  </div>
   <div class="app-shell">
     <aside id="app-sidebar"></aside>
     <div class="app-main">

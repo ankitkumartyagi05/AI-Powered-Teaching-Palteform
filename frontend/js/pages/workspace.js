@@ -360,6 +360,7 @@ function renderSegments() {
 
 function renderTopics() {
   const host = document.getElementById("topics-list");
+  renderTopicSelector();
   if (!topics.length) {
     const processing = ["queued", "uploading", "processing"].includes(currentVideo?.processing_status);
     host.innerHTML = processing
@@ -432,6 +433,33 @@ function renderTopics() {
       }
     });
   });
+}
+
+function renderTopicSelector() {
+  const selector = document.getElementById("player-topic-select");
+  if (!selector) return;
+  selector.replaceChildren();
+  if (!topics.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = ["queued", "uploading", "processing"].includes(currentVideo?.processing_status)
+      ? "AI topics are loading…"
+      : "No topics available";
+    selector.append(option);
+    selector.disabled = true;
+    return;
+  }
+  for (const topic of topics) {
+    const option = document.createElement("option");
+    option.value = topic.id;
+    option.textContent = `${topic.title} (${formatTimestamp(topic.start_seconds)})`;
+    selector.append(option);
+  }
+  if (!topics.some((topic) => topic.id === selectedTopicId)) {
+    selectedTopicId = topics[0].id;
+  }
+  selector.value = selectedTopicId;
+  selector.disabled = false;
 }
 
 function selectedTopic() {
@@ -717,6 +745,10 @@ function setupTabs() {
       });
     });
   });
+  document.getElementById("player-topic-select")?.addEventListener("change", (event) => {
+    const topicId = event.currentTarget.value;
+    if (topicId) selectTopic(topicId);
+  });
 }
 
 async function init() {
@@ -759,7 +791,7 @@ async function init() {
       segsRes && Object.prototype.hasOwnProperty.call(segsRes, "locked_hour")
         ? segsRes.locked_hour
         : currentVideo.locked_hour ?? null;
-    const activeSeg = getCurrentSessionSegment(segsData);
+    const activeSeg = getCurrentSessionSegment(segmentsData);
     applyStrictFocusLock(lockedHour, activeSeg);
     syncActiveSlotToSession(activeSeg?.hour || 1, activeSeg);
     renderSegments();
@@ -819,6 +851,7 @@ async function init() {
         }
       },
       onBoundClamped: (msg) => showToast(msg, "warning"),
+      onError: (msg) => showToast(msg, "error"),
     });
     await player.mount();
     if (params.get("imported") === "1") {

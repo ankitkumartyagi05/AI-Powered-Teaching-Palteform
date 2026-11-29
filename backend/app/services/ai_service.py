@@ -1,4 +1,5 @@
 import json
+import math
 import re
 from typing import Dict, List
 
@@ -88,5 +89,54 @@ def parse_quiz_questions(response_text: str, count: int) -> List[Dict]:
                 "options": normalized_options,
             }
         )
+    return normalized
+
+
+def parse_topic_outline(response_text: str, window_start: float, window_end: float) -> List[Dict]:
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", response_text.strip(), flags=re.IGNORECASE)
+    try:
+        payload = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise AIProviderError("The AI provider returned an invalid topic outline.") from exc
+
+    outline = payload.get("topics") if isinstance(payload, dict) else None
+    if not isinstance(outline, list) or not 1 <= len(outline) <= 10:
+        raise AIProviderError("The AI provider returned an incomplete topic outline.")
+
+    normalized = []
+    previous_end = window_start
+    for topic in outline:
+        if not isinstance(topic, dict):
+            raise AIProviderError("The AI provider returned an invalid topic.")
+        title = topic.get("title")
+        summary = topic.get("summary")
+        try:
+            start_seconds = float(topic["start_seconds"])
+            end_seconds = float(topic["end_seconds"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise AIProviderError("The AI provider returned invalid topic timestamps.") from exc
+        if (
+            not isinstance(title, str)
+            or not title.strip()
+            or not isinstance(summary, str)
+            or not summary.strip()
+            or len(title.strip()) > 240
+            or not math.isfinite(start_seconds)
+            or not math.isfinite(end_seconds)
+            or start_seconds < window_start
+            or end_seconds > window_end
+            or end_seconds <= start_seconds
+            or start_seconds < previous_end
+        ):
+            raise AIProviderError("The AI provider returned an invalid or out-of-order topic.")
+        normalized.append(
+            {
+                "title": title.strip(),
+                "summary": summary.strip(),
+                "start_seconds": start_seconds,
+                "end_seconds": end_seconds,
+            }
+        )
+        previous_end = end_seconds
     return normalized
 

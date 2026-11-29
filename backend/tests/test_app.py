@@ -1,6 +1,7 @@
 import os
 import json
 import io
+import asyncio
 import re
 import sys
 from pathlib import Path
@@ -22,6 +23,7 @@ os.environ["OTP_HASH_SECRET"] = "separate-otp-hmac-secret-for-test-suite-32chars
 from app.main import app  # noqa: E402
 from app.core.rate_limit import limiter
 from app.services.email_service import get_mock_sent_emails
+from auth_helpers import register_verified
 
 
 def test_youtube_short_link_with_share_query_parses_video_id():
@@ -30,6 +32,41 @@ def test_youtube_short_link_with_share_query_parses_video_id():
     assert youtube_video_id(
         "https://youtu.be/qQEigNVHlX8?si=MF7Su35V8cm49C1T"
     ) == "qQEigNVHlX8"
+
+
+def test_ai_topic_outline_parser_rejects_bad_timestamps():
+    from app.services.ai_service import AIProviderError, parse_topic_outline
+
+    valid = json.dumps({
+        "topics": [{
+            "title": "Core idea",
+            "summary": "The transcript introduces the core idea.",
+            "start_seconds": 0,
+            "end_seconds": 30,
+        }]
+    })
+    assert parse_topic_outline(valid, 0, 60)[0]["title"] == "Core idea"
+
+    invalid = json.dumps({
+        "topics": [{
+            "title": "Out of range",
+            "summary": "This timestamp is outside the current study session.",
+            "start_seconds": 30,
+            "end_seconds": 90,
+        }]
+    })
+    with pytest.raises(AIProviderError, match="out-of-order topic"):
+        parse_topic_outline(invalid, 0, 60)
+    invalid_number = json.dumps({
+        "topics": [{
+            "title": "Invalid time",
+            "summary": "The timestamp is not finite.",
+            "start_seconds": float("nan"),
+            "end_seconds": 30,
+        }]
+    })
+    with pytest.raises(AIProviderError, match="out-of-order topic"):
+        parse_topic_outline(invalid_number, 0, 60)
 
 
 @pytest.mark.asyncio
@@ -127,6 +164,109 @@ def test_public_feedback_accepts_optional_rating(client: TestClient):
         },
     )
     assert invalid.status_code == 422
+
+
+def test_admin_feedback_review_and_message_replies_email_users(client: TestClient, monkeypatch):
+    email = "community_reply@example.com"
+    register_verified(
+        client,
+        email,
+        password="StrongPassword123!",
+        display_name="Community Learner",
+    )
+    from app.core.database import AsyncSessionLocal
+    from app.models import User
+    from sqlalchemy import select
+
+    async def promote_user():
+        async with AsyncSessionLocal() as db:
+            user = (await db.execute(select(User).where(User.email == email))).scalar_one()
+            user.role = "admin"
+            await db.commit()
+
+    asyncio.run(promote_user())
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "StrongPassword123!"},
+    )
+    assert login.status_code == 200
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    review_response = client.post(
+        "/api/v1/reviews",
+        headers=headers,
+        json={
+            "rating": 4,
+            "title": "Helpful workspace",
+            "comment": "The lecture tools helped me study.",
+        },
+    )
+    assert review_response.status_code == 201
+    review_id = review_response.json()["id"]
+
+    feedback_response = client.post(
+        "/api/v1/feedback",
+        json={
+            "sender_name": "Feedback Sender",
+            "sender_email": email,
+            "subject": "Feature feedback",
+            "message": "Please keep improving the study features.",
+        },
+    )
+    assert feedback_response.status_code == 201
+    feedback_id = feedback_response.json()["id"]
+
+    message_response = client.post(
+        "/api/v1/messages",
+        headers=headers,
+        json={"subject": "Help request", "body": "I need help with the player."},
+    )
+    assert message_response.status_code == 201
+    message_id = message_response.json()["id"]
+
+    initial_email_count = len(get_mock_sent_emails())
+    review_reply = client.patch(
+        f"/api/v1/admin/reviews/{review_id}",
+        headers=headers,
+        json={"admin_reply": "Thanks for sharing your rating."},
+    )
+    assert review_reply.status_code == 200
+    feedback_reply = client.patch(
+        f"/api/v1/admin/feedback/{feedback_id}",
+        headers=headers,
+        json={"response": "Thank you. We have recorded your feedback."},
+    )
+    assert feedback_reply.status_code == 200
+    message_reply = client.post(
+        f"/api/v1/admin/messages/{message_id}/reply",
+        headers=headers,
+        json={"body": "Try refreshing the player page."},
+    )
+    assert message_reply.status_code == 200
+
+    sent = get_mock_sent_emails()[initial_email_count:]
+    assert len(sent) == 3
+    assert all(item["to"] == email for item in sent)
+    assert any("rating" in item["text"].lower() or "review" in item["text"].lower() for item in sent)
+    assert any("feedback" in item["text"].lower() for item in sent)
+    assert any("support message" in item["text"].lower() for item in sent)
+
+    from app.services.email_service import EmailDeliveryError
+
+    async def email_failure(*_args, **_kwargs):
+        raise EmailDeliveryError("email unavailable")
+
+    monkeypatch.setattr("app.api.v1.admin.send_community_response_email", email_failure)
+    failed_delivery = client.patch(
+        f"/api/v1/admin/feedback/{feedback_id}",
+        headers=headers,
+        json={"response": "This response is saved but mail delivery failed."},
+    )
+    assert failed_delivery.status_code == 503
+    feedback_items = client.get("/api/v1/admin/feedback", headers=headers).json()
+    assert next(item for item in feedback_items if item["id"] == feedback_id)["admin_notes"] == (
+        "This response is saved but mail delivery failed."
+    )
 
 
 def test_health_does_not_require_authentication(health_client: TestClient):
@@ -288,6 +428,19 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
 
     def fake_ai(instruction, title, source_text):
         assert source_text
+        if "30-minute lecture window" in instruction:
+            timestamps = re.findall(r"\[([\d.]+)-([\d.]+)\]", source_text)
+            assert timestamps
+            start_seconds = float(timestamps[0][0])
+            end_seconds = float(timestamps[-1][1])
+            return json.dumps({
+                "topics": [{
+                    "title": f"AI topic {int(start_seconds // 1800) + 1}",
+                    "summary": source_text,
+                    "start_seconds": start_seconds,
+                    "end_seconds": end_seconds,
+                }]
+            })
         if "multiple-choice questions" in instruction:
             count = int(re.search(r"exactly (\d+)", instruction).group(1))
             return json.dumps(
@@ -312,6 +465,7 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
         return f"# {title}\n\n{source_text}"
 
     monkeypatch.setattr("app.api.v1.videos.transcribe_youtube", transcribe_test_video)
+    monkeypatch.setattr("app.api.v1.videos.generate_learning_content", fake_ai)
 
     async def unavailable_youtube_metadata(_source_url):
         raise RuntimeError("YouTube metadata is temporarily unavailable.")
@@ -365,11 +519,23 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
         headers=headers,
     )
     assert upload_stream.status_code == 200
+    playback_ticket = client.get(
+        f"/api/v1/videos/{upload_session['video_id']}/playback",
+        headers=headers,
+    )
+    assert playback_ticket.status_code == 200
+    stream_token = playback_ticket.json()["stream_token"]
+    ranged_stream = client.get(
+        f"/api/v1/videos/{upload_session['video_id']}/stream?token={stream_token}",
+        headers={"Range": "bytes=0-4"},
+    )
+    assert ranged_stream.status_code == 206
+    assert ranged_stream.content == b"video"
 
     yt = client.post(
         "/api/v1/videos/youtube",
         headers=headers,
-        json={"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
+        json={"url": "https://youtu.be/UtYNgg3h-2M?si=8O-eI44O5FWrXWVE"},
     )
     assert yt.status_code == 201
     assert yt.json()["video"]["processing_status"] == "processing"
@@ -379,7 +545,7 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     duplicate_yt = client.post(
         "/api/v1/videos/youtube",
         headers=headers,
-        json={"url": "https://youtu.be/dQw4w9WgXcQ"},
+        json={"url": "https://www.youtube.com/watch?v=UtYNgg3h-2M"},
     )
     assert duplicate_yt.status_code == 201
     assert duplicate_yt.json()["duplicate"] is True
@@ -468,6 +634,7 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
 
     topics = client.get(f"/api/v1/videos/{video_id}/topics", headers=headers).json()
     assert len(topics) >= 2
+    assert all(topic["title"].startswith("AI topic ") for topic in topics)
 
     first_scratch = client.put(
         f"/api/v1/topics/{topics[0]['id']}/scratchpad",
@@ -503,6 +670,11 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     ).json()["content"]
     assert "first half" in first_notes and "second half" not in first_notes
     assert "second half" in second_notes and "first half" not in second_notes
+    saved_assets = client.get(
+        f"/api/v1/topics/{topics[0]['id']}/assets",
+        headers=headers,
+    ).json()
+    assert any(asset["asset_type"] == "notes" and asset["content"] == first_notes for asset in saved_assets)
     assert client.get(
         f"/api/v1/topics/{topics[0]['id']}/scratchpad"
     ).status_code == 401
@@ -587,3 +759,25 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     unavailable_job = client.get(f"/api/v1/jobs/{unavailable_job_id}", headers=headers)
     assert unavailable_job.status_code == 200
     assert unavailable_job.json()["status"] == "failed"
+
+    async def retry_transcription(_source_url):
+        return [{
+            "sequence_no": 0,
+            "start_seconds": 0,
+            "end_seconds": 60,
+            "text": "Transcript became available on retry.",
+            "confidence": 1,
+        }]
+
+    monkeypatch.setattr("app.api.v1.videos.transcribe_youtube", retry_transcription)
+    retried = client.post(
+        "/api/v1/videos/youtube",
+        headers=headers,
+        json={"url": "https://youtu.be/removedvid1"},
+    )
+    assert retried.status_code == 201
+    assert retried.json()["duplicate"] is True
+    assert retried.json()["video"]["id"] == unavailable_video_id
+    assert client.get(
+        f"/api/v1/videos/{unavailable_video_id}", headers=headers
+    ).json()["processing_status"] == "ready"

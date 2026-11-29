@@ -275,6 +275,11 @@ def test_15_backend_authorization_ownership_enforcement(client: TestClient):
 
     stream_attempt = client.get(f"/api/v1/videos/{vid_a}/stream", headers={"Authorization": f"Bearer {token_b}"})
     assert stream_attempt.status_code == 404
+    playback_attempt = client.get(
+        f"/api/v1/videos/{vid_a}/playback",
+        headers={"Authorization": f"Bearer {token_b}"},
+    )
+    assert playback_attempt.status_code == 404
 
 
 def test_17_administrator_mfa_enforcement(client: TestClient):

@@ -5,6 +5,7 @@ import { escapeHtml } from "../utils/sanitizer.js";
 import { formatDuration, formatDate } from "../utils/formatting.js";
 import { resolveFrontendUrl } from "../utils/paths.js";
 import { showToast } from "../components/toast.js";
+import { confirmDialog } from "../components/confirm-dialog.js";
 
 let allVideos = [];
 
@@ -58,7 +59,13 @@ function renderVideos(filter = "") {
   grid.querySelectorAll("[data-delete-video]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.getAttribute("data-delete-video");
-      if (!window.confirm("Delete this lecture and its generated study assets?")) return;
+      const confirmed = await confirmDialog({
+        title: "Delete this lecture?",
+        message: "The lecture and its generated study assets will be permanently deleted.",
+        confirmLabel: "Delete lecture",
+        danger: true,
+      });
+      if (!confirmed) return;
       try {
         await deleteVideo(id);
         allVideos = allVideos.filter((x) => x.id !== id);

@@ -22,6 +22,7 @@ import {
 import { escapeHtml } from "../utils/sanitizer.js";
 import { formatDate } from "../utils/formatting.js";
 import { showToast } from "../components/toast.js";
+import { confirmDialog } from "../components/confirm-dialog.js";
 import { resolveFrontendUrl } from "../utils/paths.js";
 
 let activeTab = "users";
@@ -189,7 +190,13 @@ async function loadTab(tab, search = "") {
       body.querySelectorAll("[data-del-user]").forEach((btn) => {
         btn.addEventListener("click", async () => {
           const userId = btn.getAttribute("data-del-user");
-          if (!window.confirm("Are you sure you want to permanently delete this user and all associated learning records?")) return;
+          const confirmed = await confirmDialog({
+            title: "Delete user account?",
+            message: "This account and its associated learning records will be permanently deleted.",
+            confirmLabel: "Delete account",
+            danger: true,
+          });
+          if (!confirmed) return;
           try {
             await deleteAdminUser(userId);
             showToast("User deleted.");
@@ -242,6 +249,7 @@ async function loadTab(tab, search = "") {
                   <div style="font-size:0.75rem; text-transform:uppercase; color:var(--color-primary); font-weight:700;">${escapeHtml(f.category || "General")}</div>
                   <div style="font-weight:600;">${escapeHtml(f.subject)}</div>
                   <div class="text-muted" style="font-size:0.85rem; max-width:48ch; line-height:1.4;">${escapeHtml(f.message)}</div>
+                  ${f.admin_notes ? `<div class="text-secondary" style="font-size:0.82rem; margin-top:0.35rem;"><strong>Last response:</strong> ${escapeHtml(f.admin_notes)}</div>` : ""}
                 </td>
                 <td>
                   <span class="badge ${f.status === "resolved" ? "badge-success" : f.status === "in_progress" ? "badge-warning" : "badge-info"}">
@@ -253,6 +261,7 @@ async function loadTab(tab, search = "") {
                 </td>
                 <td>
                   <div style="display:flex; justify-content:flex-end; gap:0.4rem;">
+                    <button type="button" class="btn btn-secondary btn-sm" data-reply-fb="${escapeHtml(f.id)}" data-subject="${escapeHtml(f.subject)}">Reply by Email</button>
                     ${
                       f.status !== "resolved"
                         ? `<button type="button" class="btn btn-primary btn-sm" data-resolve-fb="${escapeHtml(f.id)}">Mark Resolved</button>`
@@ -266,6 +275,20 @@ async function loadTab(tab, search = "") {
               .join("")}
           </tbody>
         </table>`;
+
+      body.querySelectorAll("[data-reply-fb]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const response = window.prompt(`Enter your email response to: ${btn.getAttribute("data-subject")}`);
+          if (response === null || !response.trim()) return;
+          try {
+            await updateAdminFeedback(btn.getAttribute("data-reply-fb"), { response: response.trim() });
+            showToast("Response saved and emailed to the sender.");
+            loadTab("feedback", currentSearch);
+          } catch (err) {
+            showToast(err.message || "Could not email the feedback response.", "danger");
+          }
+        });
+      });
 
       body.querySelectorAll("[data-resolve-fb]").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -295,7 +318,13 @@ async function loadTab(tab, search = "") {
 
       body.querySelectorAll("[data-del-fb]").forEach((btn) => {
         btn.addEventListener("click", async () => {
-          if (!window.confirm("Delete this feedback submission?")) return;
+          const confirmed = await confirmDialog({
+            title: "Delete feedback?",
+            message: "This feedback submission will be permanently deleted.",
+            confirmLabel: "Delete feedback",
+            danger: true,
+          });
+          if (!confirmed) return;
           try {
             await deleteAdminFeedback(btn.getAttribute("data-del-fb"));
             showToast("Feedback deleted.");
@@ -409,7 +438,13 @@ async function loadTab(tab, search = "") {
 
       body.querySelectorAll("[data-del-rev]").forEach((btn) => {
         btn.addEventListener("click", async () => {
-          if (!window.confirm("Delete this review permanently?")) return;
+          const confirmed = await confirmDialog({
+            title: "Delete review?",
+            message: "This student review will be permanently deleted.",
+            confirmLabel: "Delete review",
+            danger: true,
+          });
+          if (!confirmed) return;
           try {
             await deleteAdminReview(btn.getAttribute("data-del-rev"));
             showToast("Review deleted.");
@@ -501,7 +536,13 @@ async function loadTab(tab, search = "") {
 
       body.querySelectorAll("[data-del-msg]").forEach((btn) => {
         btn.addEventListener("click", async () => {
-          if (!window.confirm("Delete this message?")) return;
+          const confirmed = await confirmDialog({
+            title: "Delete message?",
+            message: "This support message will be permanently deleted.",
+            confirmLabel: "Delete message",
+            danger: true,
+          });
+          if (!confirmed) return;
           try {
             await deleteAdminMessage(btn.getAttribute("data-del-msg"));
             showToast("Message deleted.");
@@ -581,7 +622,13 @@ async function loadTab(tab, search = "") {
 
       body.querySelectorAll("[data-del-vid]").forEach((btn) => {
         btn.addEventListener("click", async () => {
-          if (!window.confirm("Permanently delete this lecture, video assets, and all AI study notes?")) return;
+          const confirmed = await confirmDialog({
+            title: "Delete lecture?",
+            message: "This lecture, video assets, and generated study notes will be permanently deleted.",
+            confirmLabel: "Delete lecture",
+            danger: true,
+          });
+          if (!confirmed) return;
           try {
             await deleteAdminVideo(btn.getAttribute("data-del-vid"));
             showToast("Lecture deleted.");

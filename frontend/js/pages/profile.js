@@ -13,6 +13,7 @@ import {
 import { getApiBaseUrl, resolveFrontendUrl } from "../utils/paths.js";
 import { escapeHtml } from "../utils/sanitizer.js";
 import { showToast } from "../components/toast.js";
+import { confirmDialog } from "../components/confirm-dialog.js";
 
 function renderAvatar(user) {
   const box = document.getElementById("prof-avatar-box");
@@ -160,7 +161,13 @@ async function init() {
   });
 
   document.getElementById("btn-clear-data")?.addEventListener("click", async () => {
-    if (!window.confirm("Delete all your imported lectures, notes, and quiz attempts?")) return;
+    const confirmed = await confirmDialog({
+      title: "Clear your learning data?",
+      message: "All imported lectures, notes, and quiz attempts will be permanently deleted.",
+      confirmLabel: "Clear learning data",
+      danger: true,
+    });
+    if (!confirmed) return;
     try {
       await clearMyData(false);
       showToast("All lecture data cleared.");
@@ -171,7 +178,13 @@ async function init() {
 
   document.getElementById("delete-account-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (!window.confirm("Permanently delete your PathZeo Learning account? This cannot be undone.")) return;
+    const confirmed = await confirmDialog({
+      title: "Delete your account?",
+      message: "Your PathZeo Learning account and associated personal data will be permanently deleted.",
+      confirmLabel: "Delete account",
+      danger: true,
+    });
+    if (!confirmed) return;
     try {
       await deleteMyAccount(document.getElementById("del-acc-pwd").value);
       window.location.href = resolveFrontendUrl("index.html");

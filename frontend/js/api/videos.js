@@ -6,6 +6,7 @@ export const listVideos = (limit = 50, offset = 0) =>
   apiGet(`/videos?limit=${limit}&offset=${offset}`);
 
 export const getVideo = (videoId) => apiGet(`/videos/${videoId}`);
+export const getVideoPlayback = (videoId) => apiGet(`/videos/${videoId}/playback`);
 export const processVideo = (videoId) => apiPost(`/videos/${videoId}/process`, {});
 export const deleteVideo = (videoId) => apiDelete(`/videos/${videoId}`);
 export const addYoutubeVideo = (url) => apiPost("/videos/youtube", { url });

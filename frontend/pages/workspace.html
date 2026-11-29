@@ -38,6 +38,10 @@
                   <div class="text-muted" style="font-size:0.78rem;" id="ws-video-time">00:00:00</div>
                 </div>
                 <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+                  <label for="player-topic-select" class="text-muted" style="font-size:0.78rem; font-weight:700;">Topic:</label>
+                  <select id="player-topic-select" class="form-control" style="width:auto; min-width:190px; max-width:280px;" disabled aria-label="Select lecture topic">
+                    <option value="">AI topics are loading…</option>
+                  </select>
                   <!-- Playback Speed Control -->
                   <div style="display:inline-flex; align-items:center; gap:0.35rem; background:var(--bg-card); padding:0.25rem 0.6rem; border-radius:var(--radius-sm, 6px); border:1px solid var(--border-color);">
                     <label for="player-speed-select" style="font-size:0.75rem; font-weight:700; color:var(--text-muted); margin:0;">⚡ Speed:</label>

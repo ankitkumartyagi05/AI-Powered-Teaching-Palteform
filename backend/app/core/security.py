@@ -82,3 +82,28 @@ def decode_access_token(token: str) -> Optional[Dict[str, Any]]:
         return payload
     except PyJWTError:
         return None
+
+
+def create_video_stream_token(subject: str, video_id: str) -> str:
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": subject,
+        "video_id": video_id,
+        "type": "video_stream",
+        "jti": secrets.token_hex(16),
+        "iat": now,
+        "exp": now + timedelta(hours=6),
+    }
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=ALGORITHM)
+
+
+def decode_video_stream_token(token: str) -> Optional[Dict[str, Any]]:
+    settings = get_settings()
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[ALGORITHM])
+        if payload.get("type") != "video_stream":
+            return None
+        return payload
+    except PyJWTError:
+        return None

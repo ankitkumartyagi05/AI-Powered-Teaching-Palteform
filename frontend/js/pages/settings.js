@@ -5,6 +5,7 @@ import { getApiBaseUrl, setApiBaseUrl } from "../utils/paths.js";
 import { updateProfile } from "../api/auth.js";
 import { checkApiHealth } from "../components/connection-modal.js";
 import { showToast } from "../components/toast.js";
+import { confirmDialog } from "../components/confirm-dialog.js";
 
 async function init() {
   const user = await requireAuth();
@@ -58,9 +59,13 @@ async function init() {
 
   // Clear Learning Data
   document.getElementById("btn-clear-data")?.addEventListener("click", async () => {
-    if (!confirm("Are you sure you want to clear all your imported lectures and quiz progress? Your profile will remain active.")) {
-      return;
-    }
+    const confirmed = await confirmDialog({
+      title: "Clear your learning data?",
+      message: "Your imported lectures and quiz progress will be deleted. Your profile remains active.",
+      confirmLabel: "Clear learning data",
+      danger: true,
+    });
+    if (!confirmed) return;
     try {
       const token = window.localStorage.getItem("pz_access_token") || "";
       const res = await fetch("/api/v1/auth/data", {

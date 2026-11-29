@@ -64,6 +64,106 @@
   gap: 1.25rem;
 }
 
+.import-loading-overlay {
+  position: fixed;
+  z-index: 9999;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(15, 23, 42, 0.76);
+  backdrop-filter: blur(8px);
+}
+
+.import-loading-overlay.hidden {
+  display: none;
+}
+
+.import-loading-card {
+  width: min(100%, 440px);
+  padding: 2rem;
+  color: var(--text-primary);
+  text-align: center;
+  background: var(--bg-surface);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  border-radius: 22px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.32);
+  animation: confirmDialogIn 220ms ease-out both;
+}
+
+.import-loading-spinner {
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 1.2rem;
+  border: 5px solid rgba(99, 102, 241, 0.18);
+  border-top-color: #06b6d4;
+  border-right-color: #8b5cf6;
+  border-radius: 50%;
+  animation: importSpinner 0.85s linear infinite;
+}
+
+.import-loading-eyebrow {
+  margin: 0 0 0.35rem;
+  color: #8b5cf6;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+}
+
+.import-loading-card h2 {
+  margin: 0 0 0.6rem;
+}
+
+.import-loading-card p:not(.import-loading-eyebrow) {
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.import-loading-track {
+  height: 6px;
+  margin: 1.2rem 0;
+  overflow: hidden;
+  background: var(--bg-surface-muted);
+  border-radius: 999px;
+}
+
+.import-loading-track span {
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: linear-gradient(90deg, #06b6d4, #6366f1, #d946ef);
+  border-radius: inherit;
+  animation: importProgress 1.3s ease-in-out infinite alternate;
+}
+
+.import-loading-track.is-determinate span {
+  max-width: 100%;
+  animation: none;
+  transition: width 180ms ease-out;
+}
+
+.import-loading-card .import-loading-footnote {
+  margin: 0;
+  font-size: 0.78rem;
+}
+
+@keyframes importSpinner {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes importProgress {
+  from { transform: translateX(-30%); }
+  to { transform: translateX(180%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .import-loading-card,
+  .import-loading-spinner,
+  .import-loading-track span {
+    animation: none;
+  }
+}
+
 .review-star-picker {
   display: inline-flex;
   gap: 0.2rem;

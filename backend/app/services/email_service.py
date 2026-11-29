@@ -200,6 +200,37 @@ async def send_email(
         raise EmailDeliveryError("Could not deliver transactional email.") from exc
 
 
+async def send_community_response_email(
+    to_email: str,
+    recipient_name: str,
+    response_title: str,
+    response_text: str,
+    context: str,
+) -> None:
+    safe_name = html.escape(recipient_name or "Learner")
+    safe_title = html.escape(response_title)
+    safe_response = html.escape(response_text).replace("\n", "<br>")
+    safe_context = html.escape(context)
+    html_content = f"""<!DOCTYPE html>
+<html lang="en"><body style="margin:0;padding:32px;background:#0f172a;color:#e2e8f0;font-family:Arial,sans-serif;">
+  <div style="max-width:600px;margin:auto;padding:28px;background:#1e293b;border:1px solid #334155;border-radius:14px;">
+    <h1 style="color:#38bdf8;font-size:22px;">PathZeo Learning</h1>
+    <p>Hello <strong>{safe_name}</strong>,</p>
+    <p>Our team has responded to your {safe_context}:</p>
+    <h2 style="font-size:17px;">{safe_title}</h2>
+    <div style="padding:16px;background:#0f172a;border-left:4px solid #8b5cf6;border-radius:8px;line-height:1.6;">{safe_response}</div>
+    <p style="color:#94a3b8;font-size:12px;margin-top:24px;">This is an automated notification from PathZeo Learning.</p>
+  </div>
+</body></html>"""
+    plain_text = (
+        f"Hello {recipient_name or 'Learner'},\n\n"
+        f"Our team has responded to your {context}:\n\n"
+        f"{response_title}\n\n{response_text}\n\n"
+        "PathZeo Learning"
+    )
+    await send_email(to_email, f"Response to your PathZeo {context}", html_content, plain_text)
+
+
 async def send_password_reset_otp_email(
     to_email: str,
     otp_code: str,

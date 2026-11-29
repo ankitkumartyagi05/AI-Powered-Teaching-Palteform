@@ -1,4 +1,92 @@
 /* Buttons */
+.pz-confirm-dialog {
+  position: fixed;
+  width: min(92vw, 430px);
+  max-width: 430px;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  border-radius: 20px;
+  box-shadow: 0 24px 80px rgba(15, 23, 42, 0.35);
+}
+
+.pz-confirm-dialog[open] {
+  animation: confirmDialogIn 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.pz-confirm-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.64);
+  backdrop-filter: blur(5px);
+  animation: confirmBackdropIn 180ms ease-out both;
+}
+
+.pz-confirm-dialog__glow {
+  position: absolute;
+  inset: -65px -40px auto;
+  height: 150px;
+  background: linear-gradient(110deg, #22d3ee, #8b5cf6 52%, #f472b6);
+  opacity: 0.22;
+  filter: blur(36px);
+  pointer-events: none;
+}
+
+.pz-confirm-dialog__content {
+  position: relative;
+  padding: 1.6rem;
+  text-align: center;
+}
+
+.pz-confirm-dialog__icon {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 0.8rem;
+  place-items: center;
+  color: #fff;
+  font-size: 1.5rem;
+  font-weight: 800;
+  background: linear-gradient(135deg, #6366f1, #d946ef);
+  border-radius: 16px;
+  box-shadow: 0 8px 26px rgba(99, 102, 241, 0.35);
+}
+
+.pz-confirm-dialog__title {
+  margin: 0 0 0.5rem;
+  font-size: 1.25rem;
+}
+
+.pz-confirm-dialog__message {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.pz-confirm-dialog__actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.65rem;
+  margin-top: 1.4rem;
+}
+
+@keyframes confirmDialogIn {
+  from { opacity: 0; transform: translateY(12px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes confirmBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pz-confirm-dialog[open],
+  .pz-confirm-dialog::backdrop {
+    animation: none;
+  }
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

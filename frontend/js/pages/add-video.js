@@ -26,6 +26,28 @@ function setButtonLoading(button, isLoading, label) {
   if (label) button.textContent = label;
 }
 
+function setImportLoading(visible, title = "Saving your lecture…", message = "") {
+  const overlay = document.getElementById("import-loading-overlay");
+  if (!overlay) return;
+  document.getElementById("import-loading-title").textContent = title;
+  document.getElementById("import-loading-message").textContent =
+    message || "Waiting for the server to confirm the import. This can take longer on a slow connection.";
+  overlay.classList.toggle("hidden", !visible);
+  overlay.setAttribute("aria-hidden", String(!visible));
+}
+
+function updateUploadProgress(percent) {
+  const message = document.getElementById("import-loading-message");
+  const track = document.querySelector(".import-loading-track");
+  const fill = track?.querySelector("span");
+  if (!message || !track || !fill) return;
+  const value = Math.max(0, Math.min(100, Number(percent) || 0));
+  message.textContent = `Uploading your file: ${value}% complete.`;
+  track.classList.add("is-determinate");
+  fill.style.width = `${value}%`;
+  fill.style.transform = "none";
+}
+
 function openLectureWorkspace(videoId) {
   if (!videoId) throw new Error("The server did not return a saved lecture.");
   window.location.assign(
@@ -48,10 +70,12 @@ async function init() {
       if (!youtubeIdFromUrl(url)) {
         throw new Error("Please enter a valid YouTube single-video URL.");
       }
+      setImportLoading(true, "Importing YouTube lecture…");
       const res = await addYoutubeVideo(url);
       const vId = res.video?.id;
       openLectureWorkspace(vId);
     } catch (err) {
+      setImportLoading(false);
       showAlert(err.message || "Failed to import YouTube video.", "danger");
     } finally {
       setButtonLoading(btn, false, "Import & Process");
@@ -68,6 +92,7 @@ async function init() {
       if (!youtubePlaylistIdFromUrl(playlistUrl)) {
         throw new Error("Please enter a valid YouTube playlist URL.");
       }
+      setImportLoading(true, "Saving playlist…", "The server is collecting and saving playlist entries. Large playlists can take longer on a slow connection.");
       const res = await addYoutubePlaylist({
         url: playlistUrl,
         max_videos: maxRaw ? Number(maxRaw) : null,
@@ -76,6 +101,7 @@ async function init() {
       const firstId = res.items?.[0]?.id;
       openLectureWorkspace(firstId);
     } catch (err) {
+      setImportLoading(false);
       showAlert(err.message || "Failed to import playlist.", "danger");
     } finally {
       setButtonLoading(btn, false, "Import Playlist");
@@ -103,6 +129,7 @@ async function init() {
     const btn = document.getElementById("upload-btn");
     setButtonLoading(btn, true, "Uploading...");
     try {
+      setImportLoading(true, "Uploading lecture…", "Keep this page open while the file uploads. Progress is shown below.");
       const initRes = await initiateUpload({
         filename: file.name,
         content_type: file.type || "video/mp4",
@@ -111,19 +138,16 @@ async function init() {
       });
       setButtonLoading(btn, true, "Processing...");
       await uploadDirectFile(initRes.object_key, file, (progress) => {
-        const pctEl = document.getElementById("job-percent-label");
-        const fillEl = document.getElementById("job-progress-fill");
-        const stageEl = document.getElementById("job-stage-label");
-        if (pctEl) pctEl.textContent = `${progress}%`;
-        if (fillEl) fillEl.style.width = `${progress}%`;
-        if (stageEl) stageEl.textContent = "Uploading...";
+        updateUploadProgress(progress);
       });
+      setImportLoading(true, "Finishing upload…", "The server is validating and saving the uploaded video.");
       const job = await completeUpload(initRes.video_id, initRes.object_key);
       if (!job?.video_id || job.video_id !== initRes.video_id) {
         throw new Error("The upload was not saved for processing.");
       }
       openLectureWorkspace(initRes.video_id);
     } catch (err) {
+      setImportLoading(false);
       showAlert(err.message || "Upload failed.", "danger");
     } finally {
       setButtonLoading(btn, false, "Upload & Process");

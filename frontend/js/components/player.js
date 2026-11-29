@@ -1,5 +1,6 @@
 import { youtubeIdFromUrl, formatTimestamp } from "../utils/formatting.js";
 import { getApiBaseUrl } from "../utils/paths.js";
+import { getVideoPlayback } from "../api/videos.js";
 
 let ytApiPromise = null;
 
@@ -23,7 +24,7 @@ function ensureYouTubeApi() {
 }
 
 export class LecturePlayer {
-  constructor({ viewportEl, video, startSeconds = 0, playbackRate = 1.0, onTimeUpdate, onDurationChange, onBoundClamped }) {
+  constructor({ viewportEl, video, startSeconds = 0, playbackRate = 1.0, onTimeUpdate, onDurationChange, onBoundClamped, onError }) {
     this.viewportEl = viewportEl;
     this.video = video;
     this.startSeconds = Math.max(0, Number(startSeconds) || 0);
@@ -31,6 +32,7 @@ export class LecturePlayer {
     this.onTimeUpdate = onTimeUpdate;
     this.onDurationChange = onDurationChange;
     this.onBoundClamped = onBoundClamped;
+    this.onError = onError;
     this.minBound = 0;
     this.maxBound = null;
     this.htmlVideo = null;
@@ -87,15 +89,26 @@ export class LecturePlayer {
         return;
       }
     }
-    this.mountUploadVideo();
+    await this.mountUploadVideo();
   }
 
-  mountUploadVideo() {
-    const src = `${getApiBaseUrl()}/videos/${this.video.id}/stream`;
+  async mountUploadVideo() {
+    const { stream_token: token } = await getVideoPlayback(this.video.id);
+    if (!token) throw new Error("The server did not provide an authorized video playback link.");
+    const src = `${getApiBaseUrl()}/videos/${encodeURIComponent(this.video.id)}/stream?token=${encodeURIComponent(token)}`;
     this.viewportEl.innerHTML = `<video id="pz-html-video" controls playsinline preload="metadata"></video>`;
     this.htmlVideo = this.viewportEl.querySelector("#pz-html-video");
     this.htmlVideo.src = src;
     this.htmlVideo.playbackRate = this.playbackRate;
+    this.htmlVideo.addEventListener("error", () => {
+      const code = this.htmlVideo?.error?.code;
+      const details = {
+        2: "The video could not be loaded. Check your connection and try again.",
+        3: "The video format could not be decoded by this browser.",
+        4: "This video format is not supported by this browser.",
+      };
+      this.onError?.(details[code] || "The imported video could not be played.");
+    });
     this.htmlVideo.addEventListener("loadedmetadata", () => {
       const duration = this.getDuration();
       this.notifyDuration();
@@ -128,6 +141,17 @@ export class LecturePlayer {
           modestbranding: 1,
         },
         events: {
+          onError: (event) => {
+            const details = {
+              2: "The YouTube video URL is invalid.",
+              5: "The YouTube video could not be decoded by the player.",
+              100: "This YouTube video is unavailable or private.",
+              101: "The owner does not allow this video to play on other websites.",
+              150: "The owner does not allow this video to play on other websites.",
+              153: "YouTube could not verify the player origin. Refresh and try again.",
+            };
+            this.onError?.(details[event.data] || "The YouTube video could not be played.");
+          },
           onReady: () => {
             this.notifyDuration();
             this.isReady = true;
@@ -151,7 +175,15 @@ export class LecturePlayer {
         },
       });
     } catch {
-      this.viewportEl.innerHTML = `<iframe src="https://www.youtube.com/embed/${ytId}?start=${Math.floor(this.startSeconds)}" allowfullscreen></iframe>`;
+      const iframe = document.createElement("iframe");
+      const url = new URL(`https://www.youtube.com/embed/${ytId}`);
+      url.searchParams.set("start", String(Math.floor(this.startSeconds)));
+      url.searchParams.set("playsinline", "1");
+      url.searchParams.set("origin", window.location.origin);
+      iframe.src = url.toString();
+      iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share";
+      iframe.allowFullscreen = true;
+      this.viewportEl.replaceChildren(iframe);
     }
   }
 

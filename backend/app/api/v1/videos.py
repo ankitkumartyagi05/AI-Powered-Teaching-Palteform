@@ -11,9 +11,11 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_optional_user
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.security import create_video_stream_token, decode_video_stream_token
+from app.services.ai_service import AIProviderError, generate_learning_content, parse_topic_outline
 from app.models import (
     ExamAttempt,
     ProcessingJob,
@@ -49,6 +51,7 @@ router = APIRouter(tags=["videos"])
 
 _DASHBOARD_CACHE: dict = {}
 _DASHBOARD_CACHE_TTL = 15.0  # seconds
+_TOPIC_SESSION_SECONDS = 1800
 
 
 def invalidate_dashboard_cache(user_id: Optional[str] = None) -> None:
@@ -77,6 +80,14 @@ async def _replace_with_transcript_artifacts(
     video: Video,
     segments: list[dict],
 ) -> None:
+    transcript_segments = [segment for segment in segments if str(segment.get("text") or "").strip()]
+    if not transcript_segments:
+        raise AIProviderError("A transcript is required to generate study topics.")
+
+    transcript_duration = max((float(segment["end_seconds"]) for segment in transcript_segments), default=0)
+    duration = max(1, math.ceil(video.duration_seconds or transcript_duration))
+    topic_outlines = await _generate_topic_outlines(video, transcript_segments, duration)
+
     existing = (
         await db.execute(select(Transcript).where(Transcript.video_id == video.id))
     ).scalar_one_or_none()
@@ -93,14 +104,12 @@ async def _replace_with_transcript_artifacts(
         provider_model=get_settings().TRANSCRIPTION_PROVIDER,
     ))
 
-    transcript_duration = max((float(s["end_seconds"]) for s in segments), default=0)
-    duration = max(1, math.ceil(video.duration_seconds or transcript_duration))
     video.duration_seconds = duration
     video.processing_status = "ready"
     video.locked_hour = 1
 
     db_segments = []
-    for segment in segments:
+    for segment in transcript_segments:
         db_segments.append(TranscriptSegment(
             id=str(uuid.uuid4()),
             transcript_id=transcript_id,
@@ -112,32 +121,65 @@ async def _replace_with_transcript_artifacts(
         ))
     db.add_all(db_segments)
 
-    slot_seconds = 1800
     topics = []
-    for slot, start in enumerate(range(0, duration, slot_seconds), start=1):
-        end = min(start + slot_seconds, duration)
-        slot_segments = [
-            s for s in segments
-            if float(s["end_seconds"]) > start and float(s["start_seconds"]) < end
+    for sort_order, outline in enumerate(topic_outlines):
+        evidence_ids = [
+            db_segment.id
+            for db_segment in db_segments
+            if db_segment.end_seconds > outline["start_seconds"]
+            and db_segment.start_seconds < outline["end_seconds"]
         ]
-        text = " ".join(s["text"].strip() for s in slot_segments[:8]).strip()
-        if not text:
+        if not evidence_ids:
             continue
-        slot_sequences = {int(segment["sequence_no"]) for segment in slot_segments}
         topics.append(Topic(
             id=str(uuid.uuid4()),
             video_id=video.id,
-            title=f"{video.title} - Session {slot}",
-            summary=text[:500],
-            start_seconds=float(start),
-            end_seconds=float(end),
-            sort_order=slot - 1,
-            evidence_segment_ids=[
-                segment.id for segment in db_segments if segment.sequence_no in slot_sequences
-            ],
+            title=outline["title"],
+            summary=outline["summary"],
+            start_seconds=outline["start_seconds"],
+            end_seconds=outline["end_seconds"],
+            sort_order=sort_order,
+            evidence_segment_ids=evidence_ids,
         ))
+    if not topics:
+        raise AIProviderError("The AI topic outline did not match any transcript segments.")
     db.add_all(topics)
     await db.flush()
+
+
+async def _generate_topic_outlines(video: Video, segments: list[dict], duration: int) -> list[dict]:
+    outlines = []
+    for window_start in range(0, duration, _TOPIC_SESSION_SECONDS):
+        window_end = min(window_start + _TOPIC_SESSION_SECONDS, duration)
+        source_segments = [
+            segment for segment in segments
+            if float(segment["end_seconds"]) > window_start
+            and float(segment["start_seconds"]) < window_end
+        ]
+        if not source_segments:
+            continue
+        source_text = "\n".join(
+            f"[{float(segment['start_seconds']):.3f}-{float(segment['end_seconds']):.3f}] "
+            f"{str(segment['text']).strip()}"
+            for segment in source_segments
+        )
+        instruction = (
+            "Create 1 to 8 concise, transcript-grounded study topics for this 30-minute lecture window. "
+            "Use only the lecture transcript. Return only a JSON object with a 'topics' array. "
+            "Each item must contain 'title', 'summary', 'start_seconds', and 'end_seconds'. "
+            f"Timestamps must be chronological, non-overlapping, and within {window_start} to {window_end} "
+            "seconds; use timestamps supported by the transcript. Do not include markdown fences."
+        )
+        response = await asyncio.to_thread(
+            generate_learning_content,
+            instruction,
+            video.title,
+            source_text,
+        )
+        outlines.extend(parse_topic_outline(response, window_start, window_end))
+    if not outlines:
+        raise AIProviderError("The transcript did not contain enough information to generate study topics.")
+    return outlines
 
 
 async def _process_video(
@@ -186,6 +228,10 @@ async def _process_video(
                 video_path,
                 get_settings().OPENAI_API_KEY,
             )
+        if job:
+            job.stage = "generating_topics"
+            job.progress_percent = 65
+            await db.commit()
         await _replace_with_transcript_artifacts(db, video, segments)
         if job:
             job.status = "succeeded"
@@ -428,6 +474,33 @@ async def add_youtube_video(
                 .limit(1)
             )
         ).scalar_one_or_none()
+        if existing.processing_status == "failed":
+            existing.processing_status = "processing"
+            if existing_job:
+                existing_job.status = "queued"
+                existing_job.stage = "queued"
+                existing_job.progress_percent = 0
+                existing_job.error_code = None
+            else:
+                existing_job = ProcessingJob(
+                    video_id=existing.id,
+                    user_id=user.id,
+                    job_type="youtube_ingest",
+                    status="queued",
+                    stage="queued",
+                    progress_percent=0,
+                    idempotency_key=f"yt-retry-{existing.id}-{uuid.uuid4().hex[:8]}",
+                )
+                db.add(existing_job)
+            await db.commit()
+            background_tasks.add_task(_process_video, db, existing.id, user.id)
+            invalidate_dashboard_cache(user.id)
+            return {
+                "video": _video_dict(existing),
+                "job_id": existing_job.id,
+                "message": "Retrying processing for this saved lecture.",
+                "duplicate": True,
+            }
         return {
             "video": _video_dict(existing),
             "job_id": existing_job.id if existing_job else None,
@@ -732,14 +805,72 @@ async def process_video(
     return {"video_id": video.id, "status": "processing", "message": "Lecture transcription started."}
 
 
-@router.get("/videos/{video_id}/stream")
-async def stream_video(
+@router.get("/videos/{video_id}/playback")
+async def create_video_playback_ticket(
     video_id: str,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     video = (
-        await db.execute(select(Video).where(Video.id == video_id, Video.user_id == user.id))
+        await db.execute(
+            select(Video).where(
+                Video.id == video_id,
+                Video.user_id == user.id,
+                Video.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    if video.source_type != "upload" or not video.object_key:
+        raise HTTPException(status_code=409, detail="This video does not have an internal playback file.")
+    path = get_settings().storage_root_path / video.object_key
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Uploaded video file is missing.")
+    return {"stream_token": create_video_stream_token(user.id, video.id)}
+
+
+@router.get("/videos/{video_id}/stream")
+async def stream_video(
+    video_id: str,
+    token: Optional[str] = Query(default=None),
+    user: Optional[User] = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if token:
+        token_payload = decode_video_stream_token(token)
+        if (
+            not token_payload
+            or str(token_payload.get("video_id")) != video_id
+            or not token_payload.get("sub")
+        ):
+            raise HTTPException(status_code=401, detail="Invalid or expired video playback link.")
+        user_id = str(token_payload["sub"])
+        stream_user = (
+            await db.execute(select(User).where(User.id == user_id))
+        ).scalar_one_or_none()
+        if (
+            not stream_user
+            or not stream_user.is_active
+            or (
+                (get_settings().is_production or get_settings().REQUIRE_EMAIL_VERIFICATION)
+                and not stream_user.is_verified
+            )
+        ):
+            raise HTTPException(status_code=401, detail="Video playback access is no longer available.")
+    elif user:
+        user_id = user.id
+    else:
+        raise HTTPException(status_code=401, detail="Not authenticated. Access token required.")
+
+    video = (
+        await db.execute(
+            select(Video).where(
+                Video.id == video_id,
+                Video.user_id == user_id,
+                Video.deleted_at.is_(None),
+            )
+        )
     ).scalar_one_or_none()
     if not video or not video.object_key:
         raise HTTPException(status_code=404, detail="Uploaded video file not found.")

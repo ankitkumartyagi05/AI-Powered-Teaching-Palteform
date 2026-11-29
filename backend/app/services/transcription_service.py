@@ -23,6 +23,10 @@ class YouTubeTranscriptBlocked(RuntimeError):
     pass
 
 
+class YouTubeContentUnavailable(RuntimeError):
+    pass
+
+
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
 
 
@@ -119,23 +123,41 @@ def probe_video_duration(video_path: Path) -> Optional[int]:
 def _fetch_youtube_segments(video_id: str) -> List[Dict]:
     try:
         from youtube_transcript_api import YouTubeTranscriptApi
-        from youtube_transcript_api._errors import RequestBlocked, VideoUnavailable
+        from youtube_transcript_api._errors import NoTranscriptFound
+        from youtube_transcript_api.proxies import WebshareProxyConfig
     except ImportError as exc:
         raise RuntimeError("YouTube transcription dependency is not installed.") from exc
 
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    proxy_config = None
+    proxy_username = settings.WEBSHARE_USER.strip()
+    proxy_password = settings.WEBSHARE_PASS.strip()
+    if proxy_username and proxy_password:
+        proxy_config = WebshareProxyConfig(
+            proxy_username=proxy_username,
+            proxy_password=proxy_password,
+        )
+
     try:
-        api = YouTubeTranscriptApi()
+        api = YouTubeTranscriptApi(proxy_config=proxy_config)
+        transcripts = api.list(video_id)
         try:
-            entries = api.fetch(video_id, languages=["en", "hi"])
-        except (AttributeError, TypeError):
-            entries = YouTubeTranscriptApi().get_transcript(video_id, languages=["en", "hi"])
-    except VideoUnavailable as exc:
-        raise YouTubeVideoUnavailable("YouTube video is unavailable.") from exc
+            transcript = transcripts.find_transcript(["hi", "en"])
+        except NoTranscriptFound:
+            transcript = next(
+                (item for item in transcripts if item.is_generated),
+                None,
+            )
+        if transcript is None:
+            raise RuntimeError("No Hindi, English, or auto-generated YouTube transcript is available.")
+        entries = transcript.fetch()
     except Exception as exc:
-        if isinstance(exc, RequestBlocked):
-            raise YouTubeTranscriptBlocked(
-                "YouTube blocked transcript access from this server; upload the video instead."
-            ) from exc
+        from youtube_transcript_api._errors import VideoUnavailable
+
+        if isinstance(exc, VideoUnavailable):
+            raise YouTubeVideoUnavailable("YouTube video is unavailable.") from exc
         raise RuntimeError(f"YouTube transcript unavailable: {exc}") from exc
 
     segments = []
@@ -158,11 +180,51 @@ def _fetch_youtube_segments(video_id: str) -> List[Dict]:
     return [segment for segment in segments if segment["text"]]
 
 
+def _transcribe_youtube_with_gemini(source_url: str) -> List[Dict]:
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    if not settings.GEMINI_API_KEY.strip():
+        raise YouTubeContentUnavailable(
+            "YouTube captions were unavailable and Gemini is not configured. Set GEMINI_API_KEY."
+        )
+
+    prompt = (
+        "Transcribe the spoken content of this YouTube lecture. Return only a JSON object with a "
+        "'segments' array containing 'start_seconds', 'end_seconds', and 'text' for each segment. "
+        "Use chronological, non-overlapping timestamps in seconds. Do not summarize, invent speech, "
+        "or include markdown fences."
+    )
+    try:
+        from google import genai
+        from google.genai import types
+
+        response = genai.Client(api_key=settings.GEMINI_API_KEY).models.generate_content(
+            model=settings.GEMINI_MODEL,
+            contents=[
+                types.Part.from_uri(file_uri=source_url, mime_type="video/*"),
+                prompt,
+            ],
+        )
+        text = str(response.text or "").strip()
+        if not text:
+            raise RuntimeError("Gemini returned an empty transcript.")
+        return _parse_gemini_transcript(text, None)
+    except Exception as exc:
+        raise YouTubeContentUnavailable(
+            "YouTube captions were unavailable and Gemini could not process the video. Please try again later."
+        ) from exc
+
+
 async def transcribe_youtube(source_url: str) -> List[Dict]:
     video_id = youtube_video_id(source_url)
     if not video_id:
         raise RuntimeError("Invalid YouTube lecture URL.")
-    return await asyncio.to_thread(_fetch_youtube_segments, video_id)
+    try:
+        return await asyncio.to_thread(_fetch_youtube_segments, video_id)
+    except Exception as exc:
+        logger.warning("YouTube caption extraction failed for video %s; trying Gemini fallback.", video_id)
+        return await asyncio.to_thread(_transcribe_youtube_with_gemini, source_url)
 
 
 def _parse_gemini_transcript(response_text: str, duration: Optional[int]) -> List[Dict]:

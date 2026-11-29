@@ -199,28 +199,137 @@ async def test_topic_generation_falls_back_without_gemini(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_youtube_transcript_block_is_reported_as_actionable_error(monkeypatch):
+async def test_youtube_transcript_uses_preferred_language_and_webshare_proxy(monkeypatch):
+    from types import SimpleNamespace
+
     from youtube_transcript_api import YouTubeTranscriptApi
-    from youtube_transcript_api._errors import RequestBlocked
 
-    from app.services.transcription_service import (
-        YouTubeTranscriptBlocked,
-        transcribe_youtube,
+    from app.core import config
+    from app.services.transcription_service import transcribe_youtube
+
+    selected = SimpleNamespace(
+        fetch=lambda: [
+            SimpleNamespace(text="  Hindi caption.  ", start=0, duration=2),
+        ],
     )
 
-    def blocked_transcript(_api, _video_id, languages=None):
-        raise RequestBlocked("qQEigNVHlX8")
+    class FakeTranscriptList:
+        def find_transcript(self, languages):
+            assert languages == ["hi", "en"]
+            return selected
 
-    monkeypatch.setattr(
-        YouTubeTranscriptApi,
-        "fetch",
-        blocked_transcript,
+    class FakeTranscriptApi:
+        def __init__(self, *, proxy_config):
+            assert proxy_config.proxy_username == "proxy-user"
+            assert proxy_config.proxy_password == "proxy-pass"
+
+        def list(self, _video_id):
+            return FakeTranscriptList()
+
+    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(
+        WEBSHARE_USER="proxy-user",
+        WEBSHARE_PASS="proxy-pass",
+    ))
+    monkeypatch.setattr(YouTubeTranscriptApi, "__init__", FakeTranscriptApi.__init__)
+    monkeypatch.setattr(YouTubeTranscriptApi, "list", FakeTranscriptApi.list)
+
+    segments = await transcribe_youtube("https://www.youtube.com/shorts/qQEigNVHlX8")
+
+    assert segments == [{
+        "sequence_no": 0,
+        "start_seconds": 0.0,
+        "end_seconds": 2.0,
+        "text": "Hindi caption.",
+        "confidence": 0.95,
+    }]
+
+
+@pytest.mark.asyncio
+async def test_youtube_transcript_uses_any_auto_generated_language(monkeypatch):
+    from types import SimpleNamespace
+
+    from youtube_transcript_api import YouTubeTranscriptApi
+    from youtube_transcript_api._errors import NoTranscriptFound
+
+    from app.core import config
+    from app.services.transcription_service import transcribe_youtube
+
+    auto_transcript = SimpleNamespace(
+        is_generated=True,
+        fetch=lambda: [
+            SimpleNamespace(text="  Auto-generated caption. ", start=3, duration=4),
+        ],
     )
 
-    with pytest.raises(YouTubeTranscriptBlocked, match="upload the video instead"):
-        await transcribe_youtube(
-            "https://youtu.be/qQEigNVHlX8?si=MF7Su35V8cm49C1T"
-        )
+    class FakeTranscriptList:
+        def find_transcript(self, languages):
+            raise NoTranscriptFound("qQEigNVHlX8", languages, self)
+
+        def __iter__(self):
+            return iter([auto_transcript])
+
+    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(
+        WEBSHARE_USER="",
+        WEBSHARE_PASS="",
+    ))
+    monkeypatch.setattr(YouTubeTranscriptApi, "list", lambda *_args: FakeTranscriptList())
+
+    segments = await transcribe_youtube("https://youtu.be/qQEigNVHlX8")
+
+    assert segments[0]["text"] == "Auto-generated caption."
+    assert segments[0]["start_seconds"] == 3
+
+
+@pytest.mark.asyncio
+async def test_youtube_transcript_falls_back_to_gemini_video_uri(monkeypatch):
+    from types import SimpleNamespace
+
+    from google.genai import types
+    from youtube_transcript_api import YouTubeTranscriptApi
+
+    from app.core import config
+    from app.services import transcription_service
+
+    requested_uri = {}
+
+    def fake_from_uri(*, file_uri, mime_type):
+        requested_uri.update(file_uri=file_uri, mime_type=mime_type)
+        return "youtube-video-part"
+
+    class FakeModels:
+        def generate_content(self, *, model, contents):
+            assert model == "gemini-2.5-flash"
+            assert contents[0] == "youtube-video-part"
+            return SimpleNamespace(text=json.dumps({
+                "segments": [{
+                    "start_seconds": 0,
+                    "end_seconds": 5,
+                    "text": "Gemini fallback transcript.",
+                }]
+            }))
+
+    class FakeClient:
+        def __init__(self, *, api_key):
+            assert api_key == "gemini-test-key"
+            self.models = FakeModels()
+
+    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(
+        WEBSHARE_USER="",
+        WEBSHARE_PASS="",
+        GEMINI_API_KEY="gemini-test-key",
+        GEMINI_MODEL="gemini-2.5-flash",
+    ))
+    monkeypatch.setattr(YouTubeTranscriptApi, "list", lambda *_args: (_ for _ in ()).throw(
+        RuntimeError("captions unavailable")
+    ))
+    monkeypatch.setattr(types.Part, "from_uri", fake_from_uri)
+    monkeypatch.setattr("google.genai.Client", FakeClient)
+
+    youtube_url = "https://youtu.be/qQEigNVHlX8?feature=shared"
+    segments = await transcription_service.transcribe_youtube(youtube_url)
+
+    assert requested_uri == {"file_uri": youtube_url, "mime_type": "video/*"}
+    assert segments[0]["text"] == "Gemini fallback transcript."
 
 
 @pytest.fixture(scope="module")

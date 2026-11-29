@@ -44,6 +44,7 @@ from app.schemas.video import (
 import time
 from app.services.segment_service import build_segments_payload
 from app.services.transcription_service import (
+    YouTubeContentUnavailable,
     YouTubeTranscriptBlocked,
     YouTubeVideoUnavailable,
     fetch_youtube_playlist,
@@ -71,6 +72,10 @@ def _processing_error_message(error_code: Optional[str]) -> Optional[str]:
         "youtube_transcript_unavailable": (
             "No accessible transcript was returned by YouTube. Try again later, "
             "or upload the video file from Add Lecture."
+        ),
+        "youtube_content_unavailable": (
+            "YouTube captions could not be retrieved and Gemini could not process this video. "
+            "Check GEMINI_API_KEY and try again."
         ),
         "transcription_not_configured": (
             "Uploaded-video transcription is not configured. Set GEMINI_API_KEY or OPENAI_API_KEY on the server."
@@ -308,7 +313,11 @@ async def _process_video(
             job.stage = "failed"
             job.progress_percent = 0
             if video.source_type == "youtube":
-                job.error_code = "youtube_transcript_unavailable"
+                job.error_code = (
+                    "youtube_content_unavailable"
+                    if isinstance(exc, YouTubeContentUnavailable)
+                    else "youtube_transcript_unavailable"
+                )
             elif "API_KEY is required for uploaded-video transcription" in str(exc):
                 job.error_code = "transcription_not_configured"
             else:

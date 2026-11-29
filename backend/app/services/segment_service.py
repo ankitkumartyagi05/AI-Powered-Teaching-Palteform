@@ -57,18 +57,21 @@ async def build_segments_payload(db: AsyncSession, video: Video, user_id: str) -
             }
         )
 
-    # Auto-lock Session 1 if video hasn't unlocked yet and Session 1 isn't completed
+    # Keep exactly the earliest unfinished session locked for sequential study.
     locked_hour: Optional[int] = video.locked_hour
-    if locked_hour is None and segments and not segments[0]["is_completed"]:
-        locked_hour = 1
-        video.locked_hour = 1
-        await db.commit()
-    elif locked_hour is not None:
+    if locked_hour is not None:
         current_seg = next((s for s in segments if s["hour"] == locked_hour), None)
-        if current_seg and current_seg["is_completed"]:
-            video.locked_hour = None
+        if not current_seg or current_seg["is_completed"]:
             locked_hour = None
-            await db.commit()
+
+    if locked_hour is None:
+        next_segment = next((segment for segment in segments if not segment["is_completed"]), None)
+        if next_segment:
+            locked_hour = next_segment["hour"]
+
+    if video.locked_hour != locked_hour:
+        video.locked_hour = locked_hour
+        await db.commit()
 
     total_lecture_topics = len(topics)
     completed_lecture_topics = sum(

@@ -65,6 +65,7 @@ let activeSlot = {
   isCustom: false,
   isCompleted: false,
   autoCompleteTriggered: false,
+  completionInFlight: false,
   watchedSeconds: 0,
 };
 
@@ -150,7 +151,8 @@ function updateSlotUI(currentVideoTime = 0) {
 }
 
 async function triggerAutoSlotCompletion(hour) {
-  if (activeSlot.autoCompleteTriggered) return;
+  if (activeSlot.autoCompleteTriggered || activeSlot.completionInFlight) return;
+  activeSlot.completionInFlight = true;
   const startS = activeSlot.startSeconds || 0;
   const target = activeSlot.targetDuration || SLOT_TARGET_SECONDS;
   const endS = startS + target;
@@ -158,9 +160,6 @@ async function triggerAutoSlotCompletion(hour) {
     if (hour) {
       const updated = await completeSegment(videoId, hour);
       segmentsData = updated;
-      const activeSeg = (updated.segments || []).find((x) => x.hour === updated.locked_hour);
-      applyStrictFocusLock(updated.locked_hour || null, activeSeg);
-      renderSegments();
     } else {
       const covered = topics.filter(
         (topic) => Number(topic.start_seconds || 0) < endS && Number(topic.end_seconds || 0) > startS
@@ -177,10 +176,12 @@ async function triggerAutoSlotCompletion(hour) {
       );
     }
   } catch (err) {
+    activeSlot.completionInFlight = false;
     showToast(err.message || "Could not save completed study session.", "error");
     return;
   }
 
+  activeSlot.completionInFlight = false;
   activeSlot.autoCompleteTriggered = true;
   activeSlot.isCompleted = true;
   topics.forEach((topic) => {
@@ -192,9 +193,18 @@ async function triggerAutoSlotCompletion(hour) {
   renderTopics();
   const compAlert = document.getElementById("slot-completed-alert");
   if (compAlert) compAlert.classList.remove("hidden");
-  showToast("30-minute study session completed and saved.", "success");
   updateSlotUI();
   await refreshSegments();
+  if (hour) {
+    showToast(
+      lockedHour
+        ? `Study Session ${hour} completed. Moving to Session ${lockedHour}.`
+        : "All study sessions are complete. You finished the full lecture!",
+      "success",
+    );
+  } else {
+    showToast("Custom study slot completed and saved.", "success");
+  }
 }
 
 function syncActiveSlotToSession(hour, seg) {
@@ -205,6 +215,7 @@ function syncActiveSlotToSession(hour, seg) {
   activeSlot.isCustom = false;
   activeSlot.isCompleted = Boolean(seg?.is_completed);
   activeSlot.autoCompleteTriggered = Boolean(seg?.is_completed);
+  activeSlot.completionInFlight = false;
   const slotEnd = activeSlot.startSeconds + SLOT_TARGET_SECONDS;
   const slotTopics = topics.filter(
     (topic) => Number(topic.start_seconds || 0) < slotEnd && Number(topic.end_seconds || 0) > activeSlot.startSeconds
@@ -453,6 +464,12 @@ function renderTopicSelector() {
     const option = document.createElement("option");
     option.value = topic.id;
     option.textContent = `${topic.title} (${formatTimestamp(topic.start_seconds)})`;
+    const topicSegment = (segmentsData?.segments || []).find(
+      (segment) =>
+        Number(topic.start_seconds) < Number(segment.end_seconds) &&
+        Number(topic.end_seconds) > Number(segment.start_seconds),
+    );
+    option.disabled = Boolean(lockedHour && topicSegment?.hour !== lockedHour);
     selector.append(option);
   }
   if (!topics.some((topic) => topic.id === selectedTopicId)) {
@@ -576,6 +593,16 @@ async function loadSelectedTopic(topic, version) {
 async function selectTopic(topicId, { seek = true } = {}) {
   const topic = topics.find((item) => item.id === topicId);
   if (!topic) return;
+  const activeSegment = (segmentsData?.segments || []).find(
+    (segment) =>
+      Number(topic.start_seconds) < Number(segment.end_seconds) &&
+      Number(topic.end_seconds) > Number(segment.start_seconds),
+  );
+  if (lockedHour && activeSegment?.hour !== lockedHour) {
+    showToast(`Complete Study Session ${lockedHour} before selecting a later topic.`, "warning");
+    renderTopicSelector();
+    return;
+  }
   const previousId = selectedTopicId;
   if (previousId && previousId !== topic.id) saveScratchpadNow(previousId);
 
@@ -651,12 +678,24 @@ async function saveScratchpadNow(topicId) {
 
 async function refreshSegments() {
   try {
+    const previousLockedHour = lockedHour;
     segmentsData = await getSegments(videoId, true);
     const activeSeg = getCurrentSessionSegment(segmentsData);
     applyStrictFocusLock(segmentsData.locked_hour || null, activeSeg);
     syncActiveSlotToSession(activeSeg?.hour || 1, activeSeg);
     renderSegments();
     updateLectureProgressBar();
+    if (previousLockedHour && lockedHour && previousLockedHour !== lockedHour) {
+      const nextTopic = topics
+        .filter(
+          (topic) =>
+            Number(topic.start_seconds || 0) < Number(activeSeg?.end_seconds || 0) &&
+            Number(topic.end_seconds || 0) > Number(activeSeg?.start_seconds || 0),
+        )
+        .sort((a, b) => Number(a.start_seconds) - Number(b.start_seconds))[0];
+      if (nextTopic) await selectTopic(nextTopic.id);
+      else if (activeSeg) player?.seekTo(activeSeg.start_seconds);
+    }
   } catch {
     // Non-fatal if video still processing
   }
@@ -897,6 +936,7 @@ async function init() {
     activeSlot.isCustom = true;
     activeSlot.isCompleted = false;
     activeSlot.autoCompleteTriggered = false;
+    activeSlot.completionInFlight = false;
     activeSlot.watchedSeconds = 0;
 
     const nameEl = document.getElementById("slot-name-label");

@@ -78,7 +78,7 @@ async function init() {
       setImportLoading(false);
       showAlert(err.message || "Failed to import YouTube video.", "danger");
     } finally {
-      setButtonLoading(btn, false, "Import & Process");
+      setButtonLoading(btn, false, "Import & Analyze Topics");
     }
   });
 

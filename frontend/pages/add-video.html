@@ -41,7 +41,7 @@
                 <span class="badge badge-success">Processing Complete</span>
               </div>
               <p id="success-card-desc" class="text-secondary" style="margin: 0 0 1.25rem 0; font-size: 0.95rem; line-height: 1.5;">
-                All AI topics, transcripts, 30-minute focus sessions, diagrams, and notes are generated and ready for your session.
+                Your lecture topics and 30-minute focus sessions are ready. Captions are optional; learning tools use available topic source material.
               </p>
               <div id="success-card-actions" style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center;">
                 <a id="btn-success-dashboard" href="./dashboard.html" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 0.4rem;">
@@ -61,13 +61,13 @@
         <div class="dashboard-grid" style="margin-top:0;">
           <section class="card">
             <h3>Import YouTube Lecture</h3>
-            <p class="text-secondary">Paste a single YouTube lecture URL to extract transcript, topics, and 30-minute focus sessions.</p>
+            <p class="text-secondary">Paste a YouTube lecture URL. We analyze available chapters and optional captions to build timestamped topics; a full transcript is not required.</p>
             <form id="yt-single-form">
               <div class="form-group">
                 <label class="form-label" for="yt-url">YouTube Video URL</label>
                 <input id="yt-url" class="form-control" type="url" required placeholder="https://www.youtube.com/watch?v=..." />
               </div>
-              <button type="submit" class="btn btn-primary" id="yt-single-btn">Import &amp; Process</button>
+              <button type="submit" class="btn btn-primary" id="yt-single-btn">Import &amp; Analyze Topics</button>
             </form>
 
             <hr style="border:0; border-top:1px solid var(--border-color); margin:1.5rem 0;" />

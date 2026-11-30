@@ -18,6 +18,7 @@ from app.models import (
     StudyAsset,
     Topic,
     TopicProgress,
+    TopicSelection,
     TopicScratchpad,
     Transcript,
     TranscriptSegment,
@@ -39,6 +40,7 @@ from app.services.ai_service import (
     parse_quiz_questions,
 )
 from app.services.segment_service import build_segments_payload
+from app.services.topic_context_service import build_topic_context
 
 router = APIRouter(tags=["study"])
 logger = logging.getLogger(__name__)
@@ -57,37 +59,25 @@ async def _owned_topic(topic_id: str, user_id: str, db: AsyncSession):
     return topic
 
 
-async def _owned_topic_context(topic_id: str, user_id: str, db: AsyncSession):
+async def _owned_topic_context(
+    topic_id: str,
+    user_id: str,
+    db: AsyncSession,
+    topic_ids: Optional[list[str]] = None,
+):
     topic = await _owned_topic(topic_id, user_id, db)
     video = (
         await db.execute(select(Video).where(Video.id == topic.video_id, Video.user_id == user_id))
     ).scalar_one_or_none()
-    if not video or video.processing_status != "ready":
-        raise HTTPException(status_code=409, detail="Lecture processing must finish before using topic AI.")
-    transcript = (
-        await db.execute(select(Transcript).where(Transcript.video_id == topic.video_id))
-    ).scalar_one_or_none()
-    if not transcript:
-        raise HTTPException(status_code=409, detail="A transcript is not available for this topic yet.")
-    segments = (
-        await db.execute(
-            select(TranscriptSegment)
-            .where(
-                TranscriptSegment.transcript_id == transcript.id,
-                TranscriptSegment.end_seconds > topic.start_seconds,
-                TranscriptSegment.start_seconds < topic.end_seconds,
-            )
-            .order_by(TranscriptSegment.sequence_no)
-        )
-    ).scalars().all()
-    source_text = "\n".join(
-        f"[{float(segment.start_seconds):.1f}s] {segment.text}"
-        for segment in segments
-        if segment.text.strip()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    selected_ids = list(dict.fromkeys(topic_ids or [topic.id]))
+    if topic.id not in selected_ids:
+        raise HTTPException(status_code=422, detail="The requested topic must be part of the selected topics.")
+    selected_topics, source_text, segment_ids = await build_topic_context(
+        db, video, user_id, selected_ids
     )
-    if not source_text:
-        raise HTTPException(status_code=409, detail="No lecture transcript is available for this topic yet.")
-    return topic, source_text
+    return topic, source_text, selected_topics, segment_ids
 
 
 async def _generate(instruction: str, topic_title: str, source_text: str) -> str:
@@ -176,11 +166,14 @@ async def generate_topic_notes(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    topic, source_text = await _owned_topic_context(topic_id, user.id, db)
+    topic, source_text, selected_topics, segment_ids = await _owned_topic_context(
+        topic_id, user.id, db, payload.topic_ids
+    )
+    context_title = ", ".join(item.title for item in selected_topics)
     format_names = {"structured": "detailed structured study notes", "bullet": "concise bullet-point notes", "cornell": "Cornell notes with cues, detailed notes, and a summary"}
     content = await _generate(
         f"Create {format_names[payload.format_type]} using only the lecture source.",
-        topic.title,
+        context_title,
         source_text,
     )
     asset = StudyAsset(
@@ -190,7 +183,7 @@ async def generate_topic_notes(
         asset_type="notes",
         content=content,
         model_name="gemini",
-        source_segment_ids=topic.evidence_segment_ids,
+        source_segment_ids=segment_ids,
     )
     db.add(asset)
     await db.commit()
@@ -278,11 +271,14 @@ async def explain_topic(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    topic, source_text = await _owned_topic_context(topic_id, user.id, db)
+    topic, source_text, selected_topics, segment_ids = await _owned_topic_context(
+        topic_id, user.id, db, payload.topic_ids
+    )
+    context_title = ", ".join(item.title for item in selected_topics)
     question = f" Answer this learner question if supported by the source: {payload.custom_question}" if payload.custom_question else ""
     content = await _generate(
         f"Explain this topic at a {payload.reading_level} reading level, using relevant examples from the source.{question}",
-        topic.title,
+        context_title,
         source_text,
     )
     asset = StudyAsset(
@@ -292,7 +288,7 @@ async def explain_topic(
         asset_type="explanation",
         content=content,
         model_name="gemini",
-        source_segment_ids=topic.evidence_segment_ids,
+        source_segment_ids=segment_ids,
     )
     db.add(asset)
     await db.commit()
@@ -307,10 +303,13 @@ async def diagram_topic(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    topic, source_text = await _owned_topic_context(topic_id, user.id, db)
+    topic, source_text, selected_topics, segment_ids = await _owned_topic_context(
+        topic_id, user.id, db, payload.topic_ids
+    )
+    context_title = ", ".join(item.title for item in selected_topics)
     code = await _generate(
         f"Create a valid Mermaid {payload.diagram_type} diagram that visually explains the key ideas and relationships. Return only Mermaid source code, without fences.",
-        topic.title,
+        context_title,
         source_text,
     )
     asset = StudyAsset(
@@ -320,7 +319,7 @@ async def diagram_topic(
         asset_type="diagram",
         content=code,
         model_name="gemini",
-        source_segment_ids=topic.evidence_segment_ids,
+        source_segment_ids=segment_ids,
     )
     db.add(asset)
     await db.commit()
@@ -340,33 +339,64 @@ async def generate_notes(
     ).scalar_one_or_none()
     if not video:
         raise HTTPException(status_code=404, detail="Video not found.")
-    tr = (await db.execute(select(Transcript).where(Transcript.video_id == video.id))).scalar_one_or_none()
-    if not tr:
-        raise HTTPException(status_code=409, detail="A lecture transcript is not available yet.")
-    segs = (
-        await db.execute(
-            select(TranscriptSegment)
-            .where(TranscriptSegment.transcript_id == tr.id)
-            .order_by(TranscriptSegment.sequence_no)
+    selected_ids = payload.topic_ids
+    if not selected_ids:
+        selection = (
+            await db.execute(
+                select(TopicSelection).where(
+                    TopicSelection.user_id == user.id,
+                    TopicSelection.video_id == video.id,
+                )
+            )
+        ).scalar_one_or_none()
+        selected_ids = list(selection.topic_ids or []) if selection else []
+    if not selected_ids:
+        selected_ids = list(
+            (
+                await db.execute(
+                    select(Topic.id)
+                    .where(Topic.video_id == video.id, Topic.parent_topic_id.is_(None))
+                    .order_by(Topic.sort_order)
+                )
+            ).scalars().all()
         )
-    ).scalars().all()
-    lines = [s.text for s in segs if s.text.strip()]
-    if not lines:
-        raise HTTPException(status_code=409, detail="A lecture transcript is not available yet.")
+    if selected_ids:
+        selected_topics, source_text, segment_ids = await build_topic_context(
+            db, video, user.id, selected_ids
+        )
+        title = ", ".join(item.title for item in selected_topics)
+    else:
+        selected_topics = []
+        segment_ids = []
+        title = video.title
+        source_text = ""
+        tr = (await db.execute(select(Transcript).where(Transcript.video_id == video.id))).scalar_one_or_none()
+        if tr:
+            segs = (
+                await db.execute(
+                    select(TranscriptSegment)
+                    .where(TranscriptSegment.transcript_id == tr.id)
+                    .order_by(TranscriptSegment.sequence_no)
+                )
+            ).scalars().all()
+            source_text = "\n".join(segment.text for segment in segs if segment.text.strip())
+            segment_ids = [segment.id for segment in segs]
+        if not source_text:
+            raise HTTPException(status_code=409, detail="No lecture source content is available yet.")
     format_names = {"structured": "detailed structured study notes", "bullet": "concise bullet-point notes", "cornell": "Cornell notes with cues, detailed notes, and a summary"}
     content = await _generate(
         f"Create {format_names[payload.format_type]} using only the lecture source.",
-        video.title,
-        "\n".join(lines),
+        title,
+        source_text,
     )
-    seg_ids = [s.id for s in segs]
     asset = StudyAsset(
         video_id=video.id,
         user_id=user.id,
+        topic_id=selected_topics[0].id if selected_topics else None,
         asset_type="notes",
         content=content,
         model_name="gemini",
-        source_segment_ids=seg_ids,
+        source_segment_ids=segment_ids,
     )
     db.add(asset)
     await db.commit()
@@ -410,12 +440,23 @@ async def generate_exam(
     if not video:
         raise HTTPException(status_code=404, detail="Video not found.")
     topic_id = None
-    if payload.topic_id:
-        topic, source_text = await _owned_topic_context(payload.topic_id, user.id, db)
-        if topic.video_id != video.id:
-            raise HTTPException(status_code=404, detail="Topic not found.")
-        topic_id = topic.id
-        title = topic.title
+    selected_ids = payload.topic_ids or ([payload.topic_id] if payload.topic_id else [])
+    if not selected_ids:
+        selected_ids = list(
+            (
+                await db.execute(
+                    select(Topic.id)
+                    .where(Topic.video_id == video.id, Topic.parent_topic_id.is_(None))
+                    .order_by(Topic.sort_order)
+                )
+            ).scalars().all()
+        )
+    if selected_ids:
+        selected_topics, source_text, segment_ids = await build_topic_context(
+            db, video, user.id, selected_ids
+        )
+        topic_id = selected_topics[0].id
+        title = ", ".join(item.title for item in selected_topics)
     else:
         if video.processing_status != "ready":
             raise HTTPException(status_code=409, detail="Lecture processing must finish before generating a quiz.")
@@ -423,7 +464,7 @@ async def generate_exam(
             await db.execute(select(Transcript).where(Transcript.video_id == video.id))
         ).scalar_one_or_none()
         if not transcript:
-            raise HTTPException(status_code=409, detail="A lecture transcript is not available yet.")
+            raise HTTPException(status_code=409, detail="No lecture source content is available yet.")
         segments = (
             await db.execute(
                 select(TranscriptSegment)
@@ -432,8 +473,9 @@ async def generate_exam(
             )
         ).scalars().all()
         source_text = "\n".join(segment.text for segment in segments if segment.text.strip())
+        segment_ids = [segment.id for segment in segments]
         if not source_text:
-            raise HTTPException(status_code=409, detail="A lecture transcript is not available yet.")
+            raise HTTPException(status_code=409, detail="No lecture source content is available yet.")
         title = video.title
 
     raw_questions = await _generate(

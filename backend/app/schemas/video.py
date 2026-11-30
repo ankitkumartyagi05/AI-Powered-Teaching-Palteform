@@ -43,6 +43,10 @@ class TopicProgressUpdateRequest(BaseModel):
     last_position_seconds: int = Field(ge=0, default=0)
 
 
+class TopicSelectionUpdateRequest(BaseModel):
+    topic_ids: List[str] = Field(default_factory=list, max_length=200)
+
+
 class VideoOut(BaseModel):
     id: str
     source_type: str

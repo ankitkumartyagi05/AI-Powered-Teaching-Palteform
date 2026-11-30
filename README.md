@@ -54,9 +54,10 @@
     <td width="50%" valign="top">
       <h3>🧠 AI-Assisted Deep Learning</h3>
       <ul>
-        <li><strong>Topic-Based Study Workspace:</strong> Topic selection scopes notes, diagrams, Q&amp;A, transcripts, quizzes, and scratchpads to that lecture section.</li>
+        <li><strong>Topic-Based Study Workspace:</strong> Multi-topic selection scopes notes, explanations, diagrams, and quizzes to selected lecture sections.</li>
         <li><strong>30-Minute Study Sessions:</strong> Transcript-timestamped study blocks track topic completion and unlock subsequent sessions.</li>
-        <li><strong>Grounded AI Study Tools:</strong> Notes, explanations, diagrams, and quizzes use the selected topic's processed transcript through Google Gemini.</li>
+        <li><strong>Transcript-Optional YouTube Imports:</strong> Chapter metadata provides topics when captions are unavailable; captions are used as optional supporting source material.</li>
+        <li><strong>Grounded AI Study Tools:</strong> Existing transcript-backed lectures remain supported; topic summaries and available metadata provide source context for chapter-only videos.</li>
       </ul>
     </td>
     <td width="50%" valign="top">
@@ -158,8 +159,8 @@ cp .env.example .env       # macOS / Linux
 ```
 
 > [!TIP]
-> Configure the Brevo API key, verified sender and OTP hashing secret in `.env`, as well as `GEMINI_API_KEY`, to use email delivery, AI study features, and internal video transcription.
-> Topic AI is available only after transcript processing completes. Without a valid Gemini API key, AI requests return a configuration error rather than generated placeholder content.
+> Configure the Brevo API key, verified sender and OTP hashing secret in `.env`, as well as `GEMINI_API_KEY`, to use email delivery and Gemini topic extraction/study tools. YouTube imports analyze available chapters first and captions optionally; they do not automatically run Whisper. Uploaded-video transcription settings remain unchanged.
+> For chapter-only videos, topic AI uses the chapter titles/summaries and video description; captions enable richer AI extraction when available. If neither chapters nor captions are accessible, the import fails explicitly rather than inventing topics.
 +
 
 ### 3️⃣ Set Up Python Environment
@@ -250,9 +251,10 @@ Browse to **`https://localhost:8000`** — Cookies will be automatically secured
 | `OTP_HASH_SECRET` | — | Dedicated random secret (at least 32 characters), different from `SECRET_KEY` |
 | `OTP_EXPIRE_MINUTES` | `5` | OTP validity duration |
 | `OTP_COOLDOWN_SECONDS` | `60` | Minimum time between OTP sends to an address |
-| `GEMINI_API_KEY` | `...` | Google Gemini API key for lecture comprehension, quizzes, and uploaded-video transcription |
+| `GEMINI_API_KEY` | `...` | Google Gemini API key for caption-based topic extraction, source-grounded study tools, quizzes, and optional uploaded-video transcription |
 | `GEMINI_MODEL` | `gemini-2.5-flash` | Selected Gemini model |
-| `OPENAI_API_KEY` | — | Optional Whisper transcription key; when unset, uploaded videos use `GEMINI_API_KEY` |
+| `TRANSCRIPTION_PROVIDER` | `auto` | Uploaded-video transcription provider; YouTube topic extraction does not invoke Whisper |
+| `OPENAI_API_KEY` | — | Optional Whisper transcription key for uploaded-video processing |
 | `COOKIE_SECURE` | `false` | Set to `true` when running over HTTPS |
 | `ENFORCE_HTTPS` | `false` | Automatically redirects all HTTP traffic to HTTPS |
 | `ALLOWED_ORIGINS`| `localhost, 127.0.0.1` | Whitelist of allowed frontend origins for CORS |
@@ -327,7 +329,7 @@ PathZeo Learning is configured for zero-friction deployment on platforms like **
 1. Copy `.env.example` to `.env` for local development. Set the Brevo API key and a sender address verified in the Brevo dashboard.
 2. Set `OTP_HASH_SECRET` to a cryptographically random secret of at least 32 characters. Keep it separate from `SECRET_KEY`; changing it invalidates outstanding OTPs.
 3. Keep the Brevo key exclusively in backend environment settings; never put it in frontend configuration.
-4. Apply the database migration from the backend directory with `alembic -c alembic.ini upgrade head` before deploying. It adds only the OTP table and does not alter or delete users.
+4. Apply database migrations from the backend directory with `alembic -c alembic.ini upgrade head`. The latest migration adds YouTube metadata/provenance fields and persistent per-user topic selections without deleting historical transcript, progress, or study-asset records.
 5. Restart/redeploy the backend after changing environment variables. Transactional mail is sent over HTTPS to Brevo.
 
 Configure these values in Render (keep the existing PostgreSQL `DATABASE_URL` unchanged):

@@ -7,6 +7,8 @@ import {
   getTopics,
   getTranscript,
   getSegments,
+  getTopicSelection,
+  saveTopicSelection,
   lockSegmentHour,
   updateVideoPosition,
 } from "../api/videos.js";
@@ -34,6 +36,8 @@ let player = null;
 let currentVideo = null;
 let topics = [];
 let selectedTopicId = null;
+let selectedTopicIds = [];
+let topicSearchTerm = "";
 let segmentsData = null;
 let lockedHour = null;
 let lastSavedPos = 0;
@@ -73,8 +77,13 @@ function formatMMSS(seconds) {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+function rootStudyTopics() {
+  return topics.filter((topic) => !topic.parent_topic_id);
+}
+
 function updateLectureProgressBar() {
-  const total = topics.length;
+  const progressTopics = rootStudyTopics();
+  const total = progressTopics.length;
   const fill = document.getElementById("lecture-progress-fill");
   const label = document.getElementById("lecture-progress-label");
   if (!total) {
@@ -82,7 +91,7 @@ function updateLectureProgressBar() {
     if (label) label.textContent = "0 of 0 topics completed (0%)";
     return;
   }
-  const completed = topics.filter((t) => Number(t.completion_percent || 0) >= 99.9).length;
+  const completed = progressTopics.filter((t) => Number(t.completion_percent || 0) >= 99.9).length;
   const pct = Math.round((completed / total) * 100);
   if (fill) fill.style.width = `${pct}%`;
   if (label) {
@@ -126,7 +135,7 @@ function updateSlotUI(currentVideoTime = 0) {
 
   // Count topics inside this 30-min slot
   const slotEnd = startS + target;
-  const slotTopics = topics.filter(
+  const slotTopics = rootStudyTopics().filter(
     (top) => Number(top.start_seconds || 0) < slotEnd && Number(top.end_seconds || 0) > startS
   );
   const doneTopics = slotTopics.filter((top) => Number(top.completion_percent || 0) >= 99.9);
@@ -155,7 +164,7 @@ function syncActiveSlotToSession(hour, seg) {
   activeSlot.isCustom = false;
   activeSlot.isCompleted = Boolean(seg?.is_completed);
   const slotEnd = activeSlot.startSeconds + SLOT_TARGET_SECONDS;
-  const slotTopics = topics.filter(
+  const slotTopics = rootStudyTopics().filter(
     (topic) => Number(topic.start_seconds || 0) < slotEnd && Number(topic.end_seconds || 0) > activeSlot.startSeconds
   );
   activeSlot.watchedSeconds = Math.min(
@@ -334,7 +343,13 @@ function renderTopics() {
   if (!topics.length) {
     const processing = ["queued", "uploading", "processing"].includes(currentVideo?.processing_status);
     if (processing) {
-      host.innerHTML = `<div class="alert alert-info"><span class="status-pulse-dot"></span> Turning your lecture into study topics…</div>`;
+      const stage = escapeHtml(String(currentVideo.processing_stage || "analyzing content").replaceAll("_", " "));
+      const progress = Math.max(0, Math.min(100, Number(currentVideo.processing_progress_percent) || 0));
+      host.innerHTML = `<div class="alert alert-info">
+        <span class="status-pulse-dot"></span> ${stage}…
+        <div class="progress-track mt-2"><div class="progress-fill" style="width:${progress}%"></div></div>
+        <small>${progress}% complete. YouTube topics are analyzed from available chapters and optional captions; no full transcript is required.</small>
+      </div>`;
     } else if (currentVideo?.processing_status === "failed") {
       const error = escapeHtml(
         currentVideo.processing_error || "Lecture processing failed. Please retry.",
@@ -347,9 +362,24 @@ function renderTopics() {
     updateLectureProgressBar();
     return;
   }
-  if (!selectedTopicId) selectedTopicId = topics[0].id;
+  const rootTopics = topics.filter((topic) => !topic.parent_topic_id);
+  if (!selectedTopicId) selectedTopicId = rootTopics[0]?.id || topics[0].id;
+  if (!selectedTopicIds.length) selectedTopicIds = [selectedTopicId];
+  const childTopics = new Map();
+  for (const topic of topics.filter((item) => item.parent_topic_id)) {
+    const children = childTopics.get(topic.parent_topic_id) || [];
+    children.push(topic);
+    childTopics.set(topic.parent_topic_id, children);
+  }
+  const query = topicSearchTerm.trim().toLocaleLowerCase();
+  const visibleRoots = rootTopics.filter((topic) => {
+    const children = childTopics.get(topic.id) || [];
+    return !query
+      || `${topic.title} ${topic.summary || ""}`.toLocaleLowerCase().includes(query)
+      || children.some((child) => `${child.title} ${child.summary || ""}`.toLocaleLowerCase().includes(query));
+  });
 
-  host.innerHTML = topics
+  host.innerHTML = visibleRoots
     .map((t) => {
       const pct = Math.round(t.completion_percent || 0);
       const isSelected = t.id === selectedTopicId;
@@ -361,12 +391,21 @@ function renderTopics() {
           Number(t.end_seconds) > Number(segment.start_seconds),
       );
       const canComplete = Boolean(lockedHour && currentSegment?.hour === lockedHour);
+      const visibleChildren = (childTopics.get(t.id) || []).filter((child) =>
+        !query || `${child.title} ${child.summary || ""}`.toLocaleLowerCase().includes(query),
+      );
       return `
-        <div class="topic-item ${isSelected ? "active" : ""}" data-topic-id="${escapeHtml(t.id)}" role="button" tabindex="0" aria-current="${isSelected ? "true" : "false"}">
+        <div class="topic-item ${isSelected ? "active" : ""}" data-topic-id="${escapeHtml(t.id)}">
           <div style="display:flex; justify-content:space-between; gap:0.5rem; align-items:flex-start;">
             <div>
-              <strong>${escapeHtml(t.title)}</strong>
-              <div class="text-muted" style="font-size:0.78rem;">${formatTimestamp(t.start_seconds)} – ${formatTimestamp(t.end_seconds)} · ${formatMMSS(duration)}</div>
+              <label class="topic-select-label">
+                <input type="checkbox" data-topic-select="${escapeHtml(t.id)}" ${selectedTopicIds.includes(t.id) ? "checked" : ""} aria-label="Select ${escapeHtml(t.title)}" />
+                <strong>${escapeHtml(t.title)}</strong>
+              </label>
+              <div class="text-muted" style="font-size:0.78rem;">
+                <button type="button" class="btn btn-ghost btn-sm" data-seek-topic="${Number(t.start_seconds)}">${formatTimestamp(t.start_seconds)} – ${formatTimestamp(t.end_seconds)}</button>
+                · ${formatMMSS(duration)}
+              </div>
             </div>
             <button type="button" class="btn btn-sm ${pct >= 100 ? "btn-success" : "btn-secondary"}" data-complete-topic="${escapeHtml(t.id)}" ${pct >= 99.9 || !canComplete ? "disabled" : ""}>
               ${pct >= 100 ? "✓ Done" : "Mark Done"}
@@ -375,9 +414,21 @@ function renderTopics() {
           <div class="text-muted" style="font-size:0.78rem; margin-top:0.3rem;">${status}</div>
           ${t.summary ? `<p class="text-secondary mt-1" style="font-size:0.85rem; margin-bottom:0.4rem;">${escapeHtml(t.summary)}</p>` : ""}
           <div class="progress-track" aria-label="Topic progress ${pct}%"><div class="progress-fill" style="width:${pct}%"></div></div>
+          ${visibleChildren.length ? `<div class="topic-children">${visibleChildren.map((child) => `
+            <div class="topic-child" data-topic-id="${escapeHtml(child.id)}">
+              <label class="topic-select-label">
+                <input type="checkbox" data-topic-select="${escapeHtml(child.id)}" ${selectedTopicIds.includes(child.id) ? "checked" : ""} aria-label="Select ${escapeHtml(child.title)}" />
+                <span><strong>${escapeHtml(child.title)}</strong>
+                  <span class="text-muted" style="font-size:0.78rem; display:block;">
+                    <button type="button" class="btn btn-ghost btn-sm" data-seek-topic="${Number(child.start_seconds)}">${formatTimestamp(child.start_seconds)} – ${formatTimestamp(child.end_seconds)}</button>
+                  </span>
+                  ${child.summary ? `<span class="text-secondary" style="font-size:0.82rem;">${escapeHtml(child.summary)}</span>` : ""}
+                </span>
+              </label>
+            </div>`).join("")}</div>` : ""}
         </div>`;
     })
-    .join("");
+    .join("") || `<p class="text-muted">No topics match your search.</p>`;
   if (currentVideo?.processing_status === "failed") {
     host.insertAdjacentHTML(
       "afterbegin",
@@ -390,17 +441,26 @@ function renderTopics() {
 
   host.querySelectorAll("[data-topic-id]").forEach((card) => {
     const chooseTopic = (e) => {
-      if (e.target.closest("button")) return;
+      if (e.target.closest("button, label, input")) return;
+      if (e.target.closest("[data-topic-id]") !== card) return;
       selectTopic(card.getAttribute("data-topic-id"));
     };
     card.addEventListener("click", chooseTopic);
-    card.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        chooseTopic(e);
-      }
+  });
+  host.querySelectorAll("[data-topic-select]").forEach((checkbox) => {
+    checkbox.addEventListener("change", () => {
+      const topicId = checkbox.getAttribute("data-topic-select");
+      if (checkbox.checked && !selectedTopicIds.includes(topicId)) selectedTopicIds.push(topicId);
+      if (!checkbox.checked) selectedTopicIds = selectedTopicIds.filter((id) => id !== topicId);
+      updateSelectedTopicCount();
+      if (!selectedTopicIds.includes(selectedTopicId)) selectedTopicId = selectedTopicIds[0] || null;
+      persistTopicSelection();
     });
   });
+  host.querySelectorAll("[data-seek-topic]").forEach((button) => {
+    button.addEventListener("click", () => player?.seekTo(Number(button.getAttribute("data-seek-topic"))));
+  });
+  updateSelectedTopicCount();
 
   host.querySelectorAll("[data-complete-topic]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -424,6 +484,79 @@ function renderTopics() {
       }
     });
   });
+}
+
+function updateSelectedTopicCount() {
+  const count = document.getElementById("selected-topics-count");
+  if (count) count.textContent = `${selectedTopicIds.length} selected`;
+}
+
+async function persistTopicSelection() {
+  try {
+    await saveTopicSelection(videoId, selectedTopicIds);
+    return true;
+  } catch (err) {
+    showToast(err.message || "Could not save your selected topics.", "error");
+    return false;
+  }
+}
+
+function setupTopicSelectionControls() {
+  document.getElementById("topic-search")?.addEventListener("input", (event) => {
+    topicSearchTerm = event.currentTarget.value || "";
+    renderTopics();
+  });
+  document.getElementById("btn-select-all-topics")?.addEventListener("click", async () => {
+    selectedTopicIds = topics.map((topic) => topic.id);
+    renderTopics();
+    await persistTopicSelection();
+  });
+  document.getElementById("btn-deselect-all-topics")?.addEventListener("click", async () => {
+    selectedTopicIds = [];
+    renderTopics();
+    await persistTopicSelection();
+  });
+  document.getElementById("btn-start-selected-learning")?.addEventListener("click", async () => {
+    if (!selectedTopicIds.length) {
+      showToast("Select one or more topics to start learning.", "warning");
+      return;
+    }
+    if (!(await persistTopicSelection())) return;
+    const activeSegmentTopics = topics.filter((topic) =>
+      selectedTopicIds.includes(topic.id)
+      && (!lockedHour || (segmentsData?.segments || []).some((segment) =>
+        segment.hour === lockedHour
+        && Number(topic.start_seconds) < Number(segment.end_seconds)
+        && Number(topic.end_seconds) > Number(segment.start_seconds))),
+    );
+    const nextTopic = activeSegmentTopics[0] || topics.find((topic) => selectedTopicIds.includes(topic.id));
+    if (nextTopic) await selectTopic(nextTopic.id);
+    showToast(`Learning context set to ${selectedTopicIds.length} selected topic${selectedTopicIds.length === 1 ? "" : "s"}.`, "success");
+  });
+}
+
+function renderVideoMetadata(video) {
+  const host = document.getElementById("ws-video-metadata");
+  if (!host) return;
+  const description = String(video.description || "").trim();
+  const info = [
+    video.channel_name ? `<span>${escapeHtml(video.channel_name)}</span>` : "",
+    video.duration_seconds ? `<span>${formatTimestamp(video.duration_seconds)}</span>` : "",
+    video.analysis_source ? `<span>Topic source: ${escapeHtml(video.analysis_source)}</span>` : "",
+  ].filter(Boolean).join(" · ");
+  const thumbnail = String(video.thumbnail_url || "");
+  const image = /^https:\/\//i.test(thumbnail)
+    ? `<img src="${escapeHtml(thumbnail)}" alt="" loading="lazy" />`
+    : "";
+  host.innerHTML = `
+    <div class="video-meta-summary">
+      ${image}
+      <div>
+        <div><strong>${escapeHtml(video.title || "Lecture")}</strong></div>
+        ${info ? `<div class="text-muted" style="font-size:0.8rem; margin-top:0.2rem;">${info}</div>` : ""}
+        ${description ? `<p class="text-secondary" style="font-size:0.84rem; margin:0.45rem 0 0;">${escapeHtml(description.slice(0, 360))}${description.length > 360 ? "…" : ""}</p>` : ""}
+      </div>
+    </div>`;
 }
 
 function renderTopicSelector() {
@@ -461,6 +594,14 @@ function renderTopicSelector() {
 
 function selectedTopic() {
   return topics.find((topic) => topic.id === selectedTopicId) || null;
+}
+
+function aiTopicIds() {
+  return selectedTopicIds.length
+    ? [...selectedTopicIds]
+    : selectedTopicId
+      ? [selectedTopicId]
+      : [];
 }
 
 function selectedTopicStorageKey() {
@@ -506,7 +647,11 @@ async function renderSelectedDiagram(container, content, isCurrent) {
 
 function showTopicDefaults(topic) {
   const label = document.getElementById("selected-topic-label");
-  if (label) label.textContent = topic ? `Selected topic: ${topic.title}` : "Select a topic to load its learning workspace.";
+  if (label) {
+    label.textContent = topic
+      ? `${selectedTopicIds.length > 1 ? `${selectedTopicIds.length} learning topics selected · ` : ""}${topic.title}`
+      : "Select a topic to load its learning workspace.";
+  }
   document.getElementById("notes-output").textContent = topic ? "Loading saved notes…" : "Select a topic first.";
   document.getElementById("diagram-output").textContent = topic ? "Loading saved diagram…" : "Select a topic first.";
   document.getElementById("explain-output").textContent = topic ? "Ask a question about this topic." : "Select a topic first.";
@@ -697,14 +842,21 @@ function startProcessingPolling() {
         showToast(latestVideo.processing_error || "Lecture processing failed. Please retry.", "error");
         return;
       }
-      if (latestVideo.processing_status !== "ready") return;
+      if (latestVideo.processing_status !== "ready") {
+        renderTopics();
+        return;
+      }
 
-      const [topicsRes, transcriptRes, updatedSegments] = await Promise.all([
+      const [topicsRes, transcriptRes, updatedSegments, selectionRes] = await Promise.all([
         getTopics(videoId),
         getTranscript(videoId),
         getSegments(videoId),
+        getTopicSelection(videoId).catch(() => ({ topic_ids: [] })),
       ]);
       topics = Array.isArray(topicsRes) ? topicsRes : topicsRes?.items || [];
+      selectedTopicIds = (selectionRes.topic_ids || []).filter((id) =>
+        topics.some((topic) => topic.id === id),
+      );
       transcriptSegments = transcriptRes?.segments || [];
       segmentsData = updatedSegments;
       lockedHour = updatedSegments?.locked_hour ?? null;
@@ -716,9 +868,10 @@ function startProcessingPolling() {
       window.clearInterval(processingPollTimer);
       processingPollTimer = null;
       if (!topics.length) {
-        showToast("Lecture is processed, but no topics were found in its transcript.", "warning");
+        showToast("Lecture is processed, but no source-supported topics were found.", "warning");
         return;
       }
+      if (!selectedTopicIds.length) selectedTopicIds = [topics.find((topic) => !topic.parent_topic_id)?.id || topics[0].id];
       if (!topics.some((topic) => topic.id === selectedTopicId)) {
         const savedTopicId = localStorage.getItem(selectedTopicStorageKey());
         selectedTopicId = topics.some((topic) => topic.id === savedTopicId) ? savedTopicId : topics[0].id;
@@ -785,18 +938,21 @@ async function init() {
   }
 
   setupTabs();
+  setupTopicSelectionControls();
 
   try {
     // Fire all initial workspace requests in parallel for maximum loading speed
-    const [videoRes, topicsRes, transcriptRes, segsRes] = await Promise.all([
+    const [videoRes, topicsRes, transcriptRes, segsRes, selectionRes] = await Promise.all([
       getVideo(videoId),
       getTopics(videoId).catch(() => []),
       getTranscript(videoId).catch(() => ({ segments: [] })),
       getSegments(videoId).catch(() => ({ segments: [] })),
+      getTopicSelection(videoId).catch(() => ({ topic_ids: [] })),
     ]);
 
     currentVideo = videoRes;
     document.getElementById("ws-video-title").textContent = currentVideo.title || "Lecture";
+    renderVideoMetadata(currentVideo);
 
     if (currentVideo.processing_status === "queued" || currentVideo.processing_status === "uploading") {
       processVideo(videoId).catch((err) => showToast(err.message || "Could not start lecture processing.", "error"));
@@ -804,8 +960,15 @@ async function init() {
 
     topics = Array.isArray(topicsRes) ? topicsRes : topicsRes?.items || [];
     transcriptSegments = transcriptRes?.segments || [];
+    selectedTopicIds = (selectionRes.topic_ids || []).filter((id) =>
+      topics.some((topic) => topic.id === id),
+    );
     const savedTopicId = localStorage.getItem(selectedTopicStorageKey());
     if (topics.some((topic) => topic.id === savedTopicId)) selectedTopicId = savedTopicId;
+    if (!selectedTopicIds.length && topics.length) {
+      selectedTopicIds = [selectedTopicId || topics.find((topic) => !topic.parent_topic_id)?.id || topics[0].id];
+    }
+    if (!selectedTopicId && selectedTopicIds.length) selectedTopicId = selectedTopicIds[0];
     renderTopics();
 
     segmentsData = segsRes;
@@ -886,7 +1049,7 @@ async function init() {
       showToast(
         currentVideo.processing_status === "ready"
           ? "Lecture imported. The player and study workspace are ready."
-          : "Lecture imported. The player is ready; transcript-based study tools will appear after processing.",
+          : `Lecture imported. ${currentVideo.processing_stage ? `Processing: ${currentVideo.processing_stage.replaceAll("_", " ")}.` : "Topic analysis is in progress."}`,
         currentVideo.processing_status === "ready" ? "success" : "info",
       );
     }
@@ -940,15 +1103,16 @@ async function init() {
   document.getElementById("btn-gen-notes")?.addEventListener("click", async () => {
     const out = document.getElementById("notes-output");
     const btn = document.getElementById("btn-gen-notes");
-    const topicId = selectedTopicId;
+    const topicIds = aiTopicIds();
+    const topicId = topicIds[0];
     if (!topicId) {
-      out.textContent = "Select a topic first.";
+      out.textContent = "Select one or more topics first.";
       return;
     }
     out.textContent = "Generating grounded notes...";
     setButtonLoading(btn, true, "Generating Notes...");
     try {
-      const res = await generateTopicNotes(topicId, document.getElementById("notes-format").value);
+      const res = await generateTopicNotes(topicId, document.getElementById("notes-format").value, topicIds);
       if (topicId !== selectedTopicId) return;
       out.innerHTML = renderSafeMarkdown(res.content || "");
     } catch (err) {
@@ -963,9 +1127,10 @@ async function init() {
   document.getElementById("btn-gen-diagram")?.addEventListener("click", async () => {
     const out = document.getElementById("diagram-output");
     const btn = document.getElementById("btn-gen-diagram");
-    const topicId = selectedTopicId;
+    const topicIds = aiTopicIds();
+    const topicId = topicIds[0];
     if (!topicId) {
-      out.textContent = "Select a topic first.";
+      out.textContent = "Select one or more topics first.";
       return;
     }
     out.textContent = "Generating diagram...";
@@ -973,7 +1138,7 @@ async function init() {
     try {
       const res = await generateTopicDiagram(topicId, {
         diagram_type: document.getElementById("diagram-type").value,
-      });
+      }, topicIds);
       if (topicId !== selectedTopicId) return;
       await renderSelectedDiagram(out, res.content || "", () => topicId === selectedTopicId);
     } catch (err) {
@@ -988,9 +1153,10 @@ async function init() {
   document.getElementById("btn-gen-explain")?.addEventListener("click", async () => {
     const out = document.getElementById("explain-output");
     const btn = document.getElementById("btn-gen-explain");
-    const topicId = selectedTopicId;
+    const topicIds = aiTopicIds();
+    const topicId = topicIds[0];
     if (!topicId) {
-      out.textContent = "Select a topic first.";
+      out.textContent = "Select one or more topics first.";
       return;
     }
     out.textContent = "Generating explanation...";
@@ -1000,7 +1166,7 @@ async function init() {
         reading_level: document.getElementById("explain-level").value,
         include_examples: true,
         custom_question: document.getElementById("explain-question").value.trim() || null,
-      });
+      }, topicIds);
       if (topicId !== selectedTopicId) return;
       out.innerHTML = renderSafeMarkdown(res.content || "");
     } catch (err) {
@@ -1033,11 +1199,12 @@ async function init() {
     const btn = document.getElementById("btn-start-quiz");
     setButtonLoading(btn, true, "Preparing Quiz...");
     try {
-      if (!selectedTopicId) {
-        showToast("Select a topic before starting its quiz.", "warning");
+      const topicIds = aiTopicIds();
+      if (!topicIds.length) {
+        showToast("Select one or more topics before starting a quiz.", "warning");
         return;
       }
-      const attempt = await generateExam(videoId, 5, selectedTopicId);
+      const attempt = await generateExam(videoId, 5, topicIds[0], topicIds);
       window.location.href = resolveFrontendUrl(`pages/quiz.html?attempt_id=${encodeURIComponent(attempt.id)}`);
     } catch (err) {
       showToast(err.message || "Could not generate quiz.", "error");

@@ -702,8 +702,74 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
             return 'flowchart TD\n  A["Topic source"] --> B["Evidence"]'
         return f"# {title}\n\n{source_text}"
 
-    monkeypatch.setattr("app.api.v1.videos.transcribe_youtube", transcribe_test_video)
     monkeypatch.setattr("app.api.v1.videos.generate_learning_content", fake_ai)
+
+    from app.services.youtube_analysis_service import YouTubeAnalysisUnavailable
+
+    async def metadata_test_video(source_url):
+        if "unavailable" in source_url:
+            raise YouTubeAnalysisUnavailable("This YouTube video is private, removed, or unavailable.")
+        duration = 90 if "shortclipid" in source_url else 5400
+        chapters = []
+        if "chapters123" in source_url:
+            duration = 900
+            chapters = [
+                {"title": "Core chapter", "summary": "Core chapter", "start_seconds": 0, "end_seconds": 900}
+            ]
+        return {
+            "title": "Test YouTube Lecture",
+            "description": "A test lecture description.",
+            "channel_name": "Test Channel",
+            "thumbnail_url": "https://i.ytimg.com/vi/test/hqdefault.jpg",
+            "duration_seconds": duration,
+            "chapters": chapters,
+            "captions_info": {"available": True, "manual_languages": ["en"], "automatic_languages": []},
+        }
+
+    async def captions_test_video(source_url):
+        if "blockedvid1" in source_url or "chapters123" in source_url:
+            return []
+        return await transcribe_test_video(source_url)
+
+    async def extract_test_topics(metadata, caption_segments):
+        if not caption_segments:
+            if not metadata["chapters"]:
+                raise YouTubeAnalysisUnavailable("No accessible chapters or captions.")
+            return {
+                "source": "chapters",
+                "topics": [
+                    {
+                        **chapter,
+                        "key_concepts": [],
+                        "details": {},
+                        "subtopics": [],
+                    }
+                    for chapter in metadata["chapters"]
+                ],
+            }
+        grouped = {}
+        for segment in caption_segments:
+            window = int(float(segment["start_seconds"]) // 1800)
+            grouped.setdefault(window, []).append(segment)
+        return {
+            "source": "captions",
+            "topics": [
+                {
+                    "title": f"AI topic {index + 1}",
+                    "summary": " ".join(segment["text"] for segment in window_segments),
+                    "start_seconds": float(window_segments[0]["start_seconds"]),
+                    "end_seconds": float(window_segments[-1]["end_seconds"]),
+                    "key_concepts": ["Test concept"],
+                    "details": {},
+                    "subtopics": [],
+                }
+                for index, window_segments in sorted(grouped.items())
+            ],
+        }
+
+    monkeypatch.setattr("app.api.v1.videos.fetch_youtube_metadata", metadata_test_video)
+    monkeypatch.setattr("app.api.v1.videos.fetch_optional_youtube_captions", captions_test_video)
+    monkeypatch.setattr("app.api.v1.videos.extract_youtube_topics", extract_test_topics)
 
     async def fake_playlist(_source_url, _max_videos):
         return {
@@ -848,6 +914,40 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     assert len(short_segments) == 1
     assert short_segments[0]["end_seconds"] == 90
 
+    chapter_video = client.post(
+        "/api/v1/videos/youtube",
+        headers=headers,
+        json={"url": "https://youtu.be/chapters123"},
+    )
+    assert chapter_video.status_code == 201
+    chapter_video_id = chapter_video.json()["video"]["id"]
+    chapter_video_data = client.get(
+        f"/api/v1/videos/{chapter_video_id}", headers=headers
+    ).json()
+    assert chapter_video_data["processing_status"] == "ready"
+    assert chapter_video_data["analysis_source"] == "chapters"
+    assert chapter_video_data["channel_name"] == "Test Channel"
+    assert client.get(
+        f"/api/v1/videos/{chapter_video_id}/transcript", headers=headers
+    ).json()["segments"] == []
+    chapter_topics = client.get(
+        f"/api/v1/videos/{chapter_video_id}/topics", headers=headers
+    ).json()
+    assert len(chapter_topics) == 1
+    chapter_notes = client.post(
+        f"/api/v1/topics/{chapter_topics[0]['id']}/notes",
+        headers=headers,
+        json={"format_type": "structured"},
+    )
+    assert chapter_notes.status_code == 200
+    assert "Core chapter" in chapter_notes.json()["content"]
+    chapter_quiz = client.post(
+        f"/api/v1/videos/{chapter_video_id}/exams",
+        headers=headers,
+        json={"question_count": 1, "topic_ids": [chapter_topics[0]["id"]]},
+    )
+    assert chapter_quiz.status_code == 200
+
     unavailable_video = client.post(
         "/api/v1/videos/youtube",
         headers=headers,
@@ -875,6 +975,16 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     topics = client.get(f"/api/v1/videos/{video_id}/topics", headers=headers).json()
     assert len(topics) >= 2
     assert all(topic["title"].startswith("AI topic ") for topic in topics)
+    selected_ids = [topic["id"] for topic in topics[:2]]
+    selection = client.put(
+        f"/api/v1/videos/{video_id}/topic-selection",
+        headers=headers,
+        json={"topic_ids": selected_ids},
+    )
+    assert selection.status_code == 200
+    assert client.get(
+        f"/api/v1/videos/{video_id}/topic-selection", headers=headers
+    ).json()["topic_ids"] == selected_ids
 
     first_scratch = client.put(
         f"/api/v1/topics/{topics[0]['id']}/scratchpad",
@@ -908,6 +1018,14 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
         headers=headers,
         json={"format_type": "structured"},
     ).json()["content"]
+    multi_notes = client.post(
+        f"/api/v1/topics/{topics[0]['id']}/notes",
+        headers=headers,
+        json={"format_type": "structured", "topic_ids": selected_ids},
+    )
+    assert multi_notes.status_code == 200
+    assert "first half" in multi_notes.json()["content"]
+    assert "second half" in multi_notes.json()["content"]
     assert "first half" in first_notes and "second half" not in first_notes
     assert "second half" in second_notes and "first half" not in second_notes
     saved_assets = client.get(
@@ -1059,12 +1177,12 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     assert final_complete.json()["locked_hour"] is None
     assert final_complete.json()["lecture_completion_percent"] == 100.0
 
-    from app.services.transcription_service import YouTubeVideoUnavailable
-
     async def unavailable_video(_source_url):
-        raise YouTubeVideoUnavailable("YouTube video is unavailable.")
+        if "blockedvid1" in _source_url:
+            raise YouTubeAnalysisUnavailable("No accessible chapters or captions.")
+        raise YouTubeAnalysisUnavailable("This YouTube video is private, removed, or unavailable.")
 
-    monkeypatch.setattr("app.api.v1.videos.transcribe_youtube", unavailable_video)
+    monkeypatch.setattr("app.api.v1.videos.fetch_youtube_metadata", unavailable_video)
     unavailable = client.post(
         "/api/v1/videos/youtube",
         headers=headers,
@@ -1082,12 +1200,6 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
     assert unavailable_job.status_code == 200
     assert unavailable_job.json()["status"] == "failed"
 
-    from app.services.transcription_service import YouTubeTranscriptBlocked
-
-    async def blocked_transcript(_source_url):
-        raise YouTubeTranscriptBlocked("YouTube blocked transcript access from this server.")
-
-    monkeypatch.setattr("app.api.v1.videos.transcribe_youtube", blocked_transcript)
     blocked = client.post(
         "/api/v1/videos/youtube",
         headers=headers,
@@ -1098,18 +1210,11 @@ def test_lecture_segments_study_and_quiz_flow(client: TestClient, monkeypatch):
         f"/api/v1/videos/{blocked.json()['video']['id']}",
         headers=headers,
     )
-    assert "blocking transcript requests" in blocked_video.json()["processing_error"]
+    assert "chapters or captions" in blocked_video.json()["processing_error"]
 
-    async def retry_transcription(_source_url):
-        return [{
-            "sequence_no": 0,
-            "start_seconds": 0,
-            "end_seconds": 60,
-            "text": "Transcript became available on retry.",
-            "confidence": 1,
-        }]
-
-    monkeypatch.setattr("app.api.v1.videos.transcribe_youtube", retry_transcription)
+    monkeypatch.setattr("app.api.v1.videos.fetch_youtube_metadata", metadata_test_video)
+    monkeypatch.setattr("app.api.v1.videos.fetch_optional_youtube_captions", captions_test_video)
+    monkeypatch.setattr("app.api.v1.videos.extract_youtube_topics", extract_test_topics)
     retried = client.post(
         "/api/v1/videos/youtube",
         headers=headers,

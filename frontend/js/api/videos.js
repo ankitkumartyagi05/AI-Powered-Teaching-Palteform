@@ -57,6 +57,9 @@ export const updateVideoPosition = (videoId, positionSeconds) =>
 
 export const getTranscript = (videoId) => apiGet(`/videos/${videoId}/transcript`);
 export const getTopics = (videoId) => apiGet(`/videos/${videoId}/topics`);
+export const getTopicSelection = (videoId) => apiGet(`/videos/${videoId}/topic-selection`);
+export const saveTopicSelection = (videoId, topicIds) =>
+  apiPut(`/videos/${videoId}/topic-selection`, { topic_ids: topicIds });
 export const getSegments = (videoId, includeVisuals = true) =>
   apiGet(`/videos/${videoId}/segments?include_visuals=${includeVisuals}`);
 export const lockSegmentHour = (videoId, hour) =>

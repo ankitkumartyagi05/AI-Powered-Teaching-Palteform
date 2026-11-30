@@ -2,6 +2,7 @@ import asyncio
 import logging
 import math
 import re
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -27,6 +28,7 @@ from app.models import (
     ProcessingJob,
     Topic,
     TopicProgress,
+    TopicSelection,
     Transcript,
     TranscriptSegment,
     User,
@@ -39,6 +41,7 @@ from app.schemas.video import (
     UploadCompleteRequest,
     UploadInitiateRequest,
     YoutubePlaylistRequest,
+    TopicSelectionUpdateRequest,
     YoutubeVideoRequest,
 )
 import time
@@ -52,6 +55,12 @@ from app.services.transcription_service import (
     transcribe_uploaded_video,
     transcribe_youtube,
     youtube_video_id,
+)
+from app.services.youtube_analysis_service import (
+    YouTubeAnalysisUnavailable,
+    extract_youtube_topics,
+    fetch_optional_youtube_captions,
+    fetch_youtube_metadata,
 )
 
 router = APIRouter(tags=["videos"])
@@ -77,6 +86,10 @@ def _processing_error_message(error_code: Optional[str]) -> Optional[str]:
             "YouTube captions could not be retrieved and Gemini could not process this video. "
             "Check GEMINI_API_KEY and try again."
         ),
+        "youtube_analysis_unavailable": (
+            "YouTube content analysis could not find accessible chapters or captions. "
+            "Check the video permissions and retry."
+        ),
         "transcription_not_configured": (
             "Uploaded-video transcription is not configured. Set GEMINI_API_KEY or OPENAI_API_KEY on the server."
         ),
@@ -99,6 +112,12 @@ def _video_dict(v: Video) -> dict:
         "source_url": v.source_url,
         "title": v.title,
         "duration_seconds": v.duration_seconds,
+        "description": v.description,
+        "channel_name": v.channel_name,
+        "thumbnail_url": v.thumbnail_url,
+        "chapters": v.chapters or [],
+        "captions_info": v.captions_info or {},
+        "analysis_source": v.analysis_source,
         "processing_status": v.processing_status,
         "last_position_seconds": v.last_position_seconds,
         "locked_hour": v.locked_hour,
@@ -117,45 +136,55 @@ async def _replace_with_transcript_artifacts(
 
     transcript_duration = max((float(segment["end_seconds"]) for segment in transcript_segments), default=0)
     duration = max(1, math.ceil(video.duration_seconds or transcript_duration))
-    topic_outlines = await _generate_topic_outlines(video, transcript_segments, duration)
-
     existing = (
         await db.execute(select(Transcript).where(Transcript.video_id == video.id))
     ).scalar_one_or_none()
-    if existing:
-        await db.execute(TranscriptSegment.__table__.delete().where(
-            TranscriptSegment.transcript_id == existing.id
-        ))
-        await db.delete(existing)
+    existing_topics = (
+        await db.execute(select(Topic.id).where(Topic.video_id == video.id).limit(1))
+    ).first()
+    if existing_topics:
+        video.duration_seconds = duration
+        video.processing_status = "ready"
         await db.flush()
-    await db.execute(Topic.__table__.delete().where(Topic.video_id == video.id))
-    await db.flush()
+        return
 
-    transcript_id = str(uuid.uuid4())
-    db.add(Transcript(
-        id=transcript_id,
-        video_id=video.id,
-        language_code="auto",
-        source="provider",
-        provider_model=get_settings().TRANSCRIPTION_PROVIDER,
-    ))
+    topic_outlines = await _generate_topic_outlines(video, transcript_segments, duration)
+    if existing:
+        transcript_id = existing.id
+        db_segments = (
+            await db.execute(
+                select(TranscriptSegment)
+                .where(TranscriptSegment.transcript_id == transcript_id)
+                .order_by(TranscriptSegment.sequence_no)
+            )
+        ).scalars().all()
+    else:
+        transcript_id = str(uuid.uuid4())
+        db.add(Transcript(
+            id=transcript_id,
+            video_id=video.id,
+            language_code="auto",
+            source="provider",
+            provider_model=get_settings().TRANSCRIPTION_PROVIDER,
+        ))
+        db_segments = []
 
     video.duration_seconds = duration
     video.processing_status = "ready"
     video.locked_hour = 1
 
-    db_segments = []
-    for segment in transcript_segments:
-        db_segments.append(TranscriptSegment(
-            id=str(uuid.uuid4()),
-            transcript_id=transcript_id,
-            sequence_no=int(segment["sequence_no"]),
-            start_seconds=float(segment["start_seconds"]),
-            end_seconds=float(segment["end_seconds"]),
-            text=str(segment["text"]).strip(),
-            confidence=float(segment.get("confidence") or 0.95),
-        ))
-    db.add_all(db_segments)
+    if not db_segments:
+        for segment in transcript_segments:
+            db_segments.append(TranscriptSegment(
+                id=str(uuid.uuid4()),
+                transcript_id=transcript_id,
+                sequence_no=int(segment["sequence_no"]),
+                start_seconds=float(segment["start_seconds"]),
+                end_seconds=float(segment["end_seconds"]),
+                text=str(segment["text"]).strip(),
+                confidence=float(segment.get("confidence") or 0.95),
+            ))
+        db.add_all(db_segments)
 
     topics = []
     for sort_order, outline in enumerate(topic_outlines):
@@ -231,6 +260,192 @@ async def _generate_topic_outlines(video: Video, segments: list[dict], duration:
     return outlines
 
 
+async def _save_youtube_analysis(
+    db: AsyncSession,
+    video: Video,
+    metadata: dict,
+    caption_segments: list[dict],
+    extracted: dict,
+) -> None:
+    video.title = metadata["title"]
+    video.description = metadata.get("description") or None
+    video.channel_name = metadata.get("channel_name") or None
+    video.thumbnail_url = metadata.get("thumbnail_url")
+    video.duration_seconds = metadata.get("duration_seconds") or video.duration_seconds
+    video.chapters = metadata.get("chapters") or []
+    video.captions_info = {
+        **(metadata.get("captions_info") or {}),
+        "retrieved": bool(caption_segments),
+        "segment_count": len(caption_segments),
+    }
+    video.analysis_source = extracted["source"]
+
+    transcript = (
+        await db.execute(select(Transcript).where(Transcript.video_id == video.id))
+    ).scalar_one_or_none()
+    db_segments: list[TranscriptSegment] = []
+    if transcript and caption_segments:
+        db_segments = (
+            await db.execute(
+                select(TranscriptSegment)
+                .where(TranscriptSegment.transcript_id == transcript.id)
+                .order_by(TranscriptSegment.sequence_no)
+            )
+        ).scalars().all()
+    elif caption_segments:
+        transcript = Transcript(
+            id=str(uuid.uuid4()),
+            video_id=video.id,
+            language_code="auto",
+            source="youtube_captions",
+            provider_model="youtube-transcript-api",
+        )
+        db.add(transcript)
+        db_segments = [
+            TranscriptSegment(
+                id=str(uuid.uuid4()),
+                transcript_id=transcript.id,
+                sequence_no=int(segment["sequence_no"]),
+                start_seconds=float(segment["start_seconds"]),
+                end_seconds=float(segment["end_seconds"]),
+                text=str(segment["text"]).strip(),
+                confidence=float(segment.get("confidence") or 0.9),
+            )
+            for segment in caption_segments
+            if str(segment.get("text") or "").strip()
+        ]
+        db.add_all(db_segments)
+        await db.flush()
+
+    existing_topics = (
+        await db.execute(
+            select(Topic).where(Topic.video_id == video.id).order_by(Topic.sort_order)
+        )
+    ).scalars().all()
+    by_parent: dict[Optional[str], list[Topic]] = {}
+    for existing in existing_topics:
+        by_parent.setdefault(existing.parent_topic_id, []).append(existing)
+
+    claimed_ids: set[str] = set()
+
+    def find_existing(parent_id: Optional[str], title: str, start: float) -> Optional[Topic]:
+        candidates = [
+            item for item in by_parent.get(parent_id, [])
+            if item.id not in claimed_ids and item.title.casefold() == title.casefold()
+        ]
+        return min(
+            candidates,
+            key=lambda item: abs(float(item.start_seconds) - start),
+            default=None,
+        )
+
+    def persist_topic(
+        outline: dict,
+        parent_id: Optional[str],
+        sort_order: int,
+    ) -> Topic:
+        start = float(outline["start_seconds"])
+        end = float(outline["end_seconds"])
+        title = str(outline["title"]).strip()[:240]
+        topic = find_existing(parent_id, title, start)
+        if topic is None:
+            topic = Topic(
+                id=str(uuid.uuid4()),
+                video_id=video.id,
+                parent_topic_id=parent_id,
+                title=title,
+                sort_order=sort_order,
+                start_seconds=start,
+                end_seconds=end,
+            )
+            db.add(topic)
+            by_parent.setdefault(parent_id, []).append(topic)
+        else:
+            claimed_ids.add(topic.id)
+            topic.summary = outline.get("summary")
+            topic.start_seconds = start
+            topic.end_seconds = end
+            topic.sort_order = sort_order
+        topic.summary = str(outline.get("summary") or "").strip()[:4000] or None
+        topic.extraction_source = extracted["source"]
+        topic.confidence = 0.9 if extracted["source"] == "captions" else 0.8
+        topic.key_concepts = outline.get("key_concepts") or []
+        topic.details = outline.get("details") or {}
+        if db_segments:
+            topic.evidence_segment_ids = [
+                segment.id for segment in db_segments
+                if float(segment.end_seconds) > start and float(segment.start_seconds) < end
+            ]
+        return topic
+
+    seen_titles: set[tuple[str, int]] = set()
+    for index, outline in enumerate(extracted["topics"]):
+        key = (str(outline["title"]).strip().casefold(), round(float(outline["start_seconds"]) / 20))
+        if key in seen_titles:
+            continue
+        seen_titles.add(key)
+        parent = persist_topic(outline, None, index * 100)
+        for sub_index, subtopic in enumerate(outline.get("subtopics") or []):
+            persist_topic(subtopic, parent.id, index * 100 + sub_index + 1)
+
+    video.processing_status = "ready"
+    if video.duration_seconds:
+        video.locked_hour = 1
+    await db.flush()
+
+
+async def _process_youtube_video(
+    db: AsyncSession,
+    video: Video,
+    job: Optional[ProcessingJob],
+) -> None:
+    if job:
+        job.stage = "validating_url"
+        job.progress_percent = 5
+        await db.commit()
+    video_id = youtube_video_id(video.source_url or "")
+    if not video_id:
+        raise YouTubeAnalysisUnavailable("Please enter a valid YouTube video URL.")
+
+    if job:
+        job.stage = "fetching_metadata"
+        job.progress_percent = 20
+        await db.commit()
+    metadata = await fetch_youtube_metadata(video.source_url or "")
+    video.title = metadata["title"]
+    video.description = metadata.get("description") or None
+    video.channel_name = metadata.get("channel_name") or None
+    video.thumbnail_url = metadata.get("thumbnail_url")
+    video.duration_seconds = metadata.get("duration_seconds") or video.duration_seconds
+    video.chapters = metadata.get("chapters") or []
+    video.captions_info = metadata.get("captions_info") or {}
+    await db.commit()
+
+    if job:
+        job.stage = "analyzing_content"
+        job.progress_percent = 40
+        await db.commit()
+    caption_segments = await fetch_optional_youtube_captions(video_id)
+
+    if job:
+        job.stage = "extracting_topics"
+        job.progress_percent = 65
+        await db.commit()
+    extracted = await extract_youtube_topics(metadata, caption_segments)
+
+    if job:
+        job.stage = "saving_topics"
+        job.progress_percent = 85
+        await db.commit()
+    await _save_youtube_analysis(db, video, metadata, caption_segments, extracted)
+    if job:
+        job.status = "succeeded"
+        job.stage = "ready"
+        job.progress_percent = 100
+        job.attempt_count += 1
+    await db.commit()
+
+
 async def _process_video(
     db: AsyncSession,
     video_id: str,
@@ -253,13 +468,15 @@ async def _process_video(
     video.processing_status = "processing"
     if job:
         job.status = "running"
-        job.stage = "transcribing"
-        job.progress_percent = 20
+        job.stage = "validating_url" if video.source_type == "youtube" else "transcribing"
+        job.progress_percent = 5 if video.source_type == "youtube" else 20
     await db.commit()
 
     try:
         if video.source_type == "youtube":
-            segments = await transcribe_youtube(video.source_url or "")
+            await _process_youtube_video(db, video, job)
+            invalidate_dashboard_cache(user_id)
+            return
         else:
             if not video.object_key:
                 raise RuntimeError("Uploaded video file is missing.")
@@ -313,11 +530,15 @@ async def _process_video(
             job.stage = "failed"
             job.progress_percent = 0
             if video.source_type == "youtube":
-                job.error_code = (
-                    "youtube_content_unavailable"
-                    if isinstance(exc, YouTubeContentUnavailable)
-                    else "youtube_transcript_unavailable"
-                )
+                if isinstance(exc, YouTubeAnalysisUnavailable) and any(
+                    marker in str(exc).lower()
+                    for marker in ("private", "restricted", "removed")
+                ):
+                    job.error_code = "youtube_video_unavailable"
+                elif isinstance(exc, YouTubeContentUnavailable):
+                    job.error_code = "youtube_content_unavailable"
+                else:
+                    job.error_code = "youtube_analysis_unavailable"
             elif "API_KEY is required for uploaded-video transcription" in str(exc):
                 job.error_code = "transcription_not_configured"
             else:
@@ -601,7 +822,7 @@ async def add_youtube_video(
     return {
         "video": _video_dict(video),
         "job_id": job.id,
-        "message": "Lecture saved. Opening the player while transcript processing continues.",
+        "message": "Lecture saved. Opening the player while YouTube topics are analyzed.",
     }
 
 
@@ -873,6 +1094,8 @@ async def get_video(video_id: str, user: User = Depends(get_current_user), db: A
         if video.processing_status == "failed" and job
         else None
     )
+    result["processing_stage"] = job.stage if job else None
+    result["processing_progress_percent"] = job.progress_percent if job else None
     return result
 
 
@@ -891,11 +1114,11 @@ async def process_video(
     if video.processing_status == "ready":
         return {"video_id": video.id, "status": "ready", "message": "Lecture is ready."}
     if video.processing_status == "processing":
-        return {"video_id": video.id, "status": "processing", "message": "Lecture transcription is in progress."}
+        return {"video_id": video.id, "status": "processing", "message": "Lecture content analysis is in progress."}
     video.processing_status = "processing"
     await db.commit()
     background_tasks.add_task(_process_video, db, video.id, user.id)
-    return {"video_id": video.id, "status": "processing", "message": "Lecture transcription started."}
+    return {"video_id": video.id, "status": "processing", "message": "Lecture content analysis started."}
 
 
 @router.get("/videos/{video_id}/playback")
@@ -1058,8 +1281,13 @@ async def get_topics(video_id: str, user: User = Depends(get_current_user), db: 
         {
             "id": t.id,
             "video_id": t.video_id,
+            "parent_topic_id": t.parent_topic_id,
             "title": t.title,
             "summary": t.summary,
+            "key_concepts": t.key_concepts or [],
+            "details": t.details or {},
+            "extraction_source": t.extraction_source,
+            "confidence": float(t.confidence) if t.confidence is not None else None,
             "start_seconds": float(t.start_seconds),
             "end_seconds": float(t.end_seconds),
             "sort_order": t.sort_order,
@@ -1070,6 +1298,72 @@ async def get_topics(video_id: str, user: User = Depends(get_current_user), db: 
         }
         for t in topics
     ]
+
+
+@router.get("/videos/{video_id}/topic-selection")
+async def get_topic_selection(
+    video_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    video = (
+        await db.execute(
+            select(Video).where(Video.id == video_id, Video.user_id == user.id)
+        )
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    selection = (
+        await db.execute(
+            select(TopicSelection).where(
+                TopicSelection.user_id == user.id,
+                TopicSelection.video_id == video.id,
+            )
+        )
+    ).scalar_one_or_none()
+    return {"video_id": video.id, "topic_ids": list(selection.topic_ids or []) if selection else []}
+
+
+@router.put("/videos/{video_id}/topic-selection")
+async def save_topic_selection(
+    video_id: str,
+    payload: TopicSelectionUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    video = (
+        await db.execute(
+            select(Video).where(Video.id == video_id, Video.user_id == user.id)
+        )
+    ).scalar_one_or_none()
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    topic_ids = list(dict.fromkeys(payload.topic_ids))
+    if topic_ids:
+        found_ids = set(
+            (
+                await db.execute(
+                    select(Topic.id).where(Topic.video_id == video.id, Topic.id.in_(topic_ids))
+                )
+            ).scalars().all()
+        )
+        if found_ids != set(topic_ids):
+            raise HTTPException(status_code=422, detail="Selection contains topics from another video.")
+    selection = (
+        await db.execute(
+            select(TopicSelection).where(
+                TopicSelection.user_id == user.id,
+                TopicSelection.video_id == video.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if selection is None:
+        selection = TopicSelection(user_id=user.id, video_id=video.id, topic_ids=topic_ids)
+        db.add(selection)
+    else:
+        selection.topic_ids = topic_ids
+    await db.commit()
+    return {"video_id": video.id, "topic_ids": topic_ids}
 
 
 @router.get("/videos/{video_id}/segments")

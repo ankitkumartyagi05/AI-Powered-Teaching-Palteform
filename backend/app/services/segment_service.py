@@ -10,7 +10,11 @@ SEGMENT_SECONDS = 1800  # Half hour (30 minutes) focus sessions
 
 async def build_segments_payload(db: AsyncSession, video: Video, user_id: str) -> Dict:
     topics = (
-        await db.execute(select(Topic).where(Topic.video_id == video.id).order_by(Topic.sort_order))
+        await db.execute(
+            select(Topic)
+            .where(Topic.video_id == video.id, Topic.parent_topic_id.is_(None))
+            .order_by(Topic.sort_order)
+        )
     ).scalars().all()
     duration = max(
         max(0, int(video.duration_seconds or 0)),

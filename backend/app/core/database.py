@@ -1,7 +1,7 @@
 import logging
 from typing import AsyncGenerator
 
-from sqlalchemy import MetaData, text
+from sqlalchemy import MetaData, inspect, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -93,7 +93,48 @@ async def init_db_with_fallback() -> None:
             # create_all creates missing tables; it does NOT migrate existing columns.
             await connection.run_sync(Base.metadata.create_all)
 
-            if not DATABASE_URL.startswith("sqlite"):
+            if DATABASE_URL.startswith("sqlite"):
+                def add_missing_columns(sync_connection):
+                    additions = {
+                        "videos": {
+                            "description": "TEXT",
+                            "channel_name": "VARCHAR(240)",
+                            "thumbnail_url": "TEXT",
+                            "chapters": "TEXT NOT NULL DEFAULT '[]'",
+                            "captions_info": "TEXT NOT NULL DEFAULT '{}'",
+                            "analysis_source": "VARCHAR(40)",
+                        },
+                        "topics": {
+                            "extraction_source": "VARCHAR(40)",
+                            "confidence": "NUMERIC(4, 3)",
+                            "key_concepts": "TEXT NOT NULL DEFAULT '[]'",
+                            "details": "TEXT NOT NULL DEFAULT '{}'",
+                        },
+                    }
+                    inspector = inspect(sync_connection)
+                    for table, columns in additions.items():
+                        existing = {
+                            column["name"]
+                            for column in inspector.get_columns(table)
+                        }
+                        for name, declaration in columns.items():
+                            if name not in existing:
+                                sync_connection.exec_driver_sql(
+                                    f"ALTER TABLE {table} ADD COLUMN {name} {declaration}"
+                                )
+
+                await connection.run_sync(add_missing_columns)
+            else:
+                await connection.execute(text("ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS description TEXT;"))
+                await connection.execute(text("ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS channel_name VARCHAR(240);"))
+                await connection.execute(text("ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS thumbnail_url TEXT;"))
+                await connection.execute(text("ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS chapters JSONB NOT NULL DEFAULT '[]'::jsonb;"))
+                await connection.execute(text("ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS captions_info JSONB NOT NULL DEFAULT '{}'::jsonb;"))
+                await connection.execute(text("ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS analysis_source VARCHAR(40);"))
+                await connection.execute(text("ALTER TABLE public.topics ADD COLUMN IF NOT EXISTS extraction_source VARCHAR(40);"))
+                await connection.execute(text("ALTER TABLE public.topics ADD COLUMN IF NOT EXISTS confidence NUMERIC(4, 3);"))
+                await connection.execute(text("ALTER TABLE public.topics ADD COLUMN IF NOT EXISTS key_concepts JSONB NOT NULL DEFAULT '[]'::jsonb;"))
+                await connection.execute(text("ALTER TABLE public.topics ADD COLUMN IF NOT EXISTS details JSONB NOT NULL DEFAULT '{}'::jsonb;"))
                 await connection.execute(text("ALTER TABLE public.users ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(64);"))
                 await connection.execute(text("ALTER TABLE public.users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE;"))
                 await connection.execute(text("ALTER TABLE public.users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT TRUE;"))

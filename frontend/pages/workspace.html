@@ -59,6 +59,9 @@
                 </div>
               </div>
             </div>
+            <div class="card mt-2" id="video-metadata-card">
+              <div id="ws-video-metadata" class="text-secondary">Video details will appear here.</div>
+            </div>
 
             <!-- 30-Minute Study Slot & Smart Content Timer Card -->
             <div class="card mt-3" id="study-slot-card" style="border: 2px solid var(--border-color); border-radius: var(--radius-lg, 12px);">
@@ -156,6 +159,13 @@
             </div>
 
             <div id="tab-topics">
+              <div class="topic-selection-toolbar">
+                <input id="topic-search" class="form-control" type="search" placeholder="Search topics and subtopics" aria-label="Search topics" />
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-select-all-topics">Select All</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-deselect-all-topics">Deselect All</button>
+                <span id="selected-topics-count" class="badge badge-primary" aria-live="polite">0 selected</span>
+                <button type="button" class="btn btn-primary" id="btn-start-selected-learning">Start Learning with Selected Topics</button>
+              </div>
               <div id="topics-list"><p class="text-muted">Loading topics...</p></div>
             </div>
 

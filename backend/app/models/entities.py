@@ -88,9 +88,16 @@ class JSONBContent(TypeDecorator):
     def process_bind_param(self, value, dialect):
         if value is None:
             return None
+        if dialect.name != "postgresql" and not isinstance(value, str):
+            return json.dumps(value)
         return value
 
     def process_result_value(self, value, dialect):
+        if isinstance(value, str) and value[:1] in {"[", "{"}:
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                pass
         return value
 
 
@@ -205,6 +212,12 @@ class Video(Base):
     object_key: Mapped[Optional[str]] = mapped_column(Text)
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     duration_seconds: Mapped[Optional[int]] = mapped_column(Integer)
+    description: Mapped[Optional[str]] = mapped_column(Text)
+    channel_name: Mapped[Optional[str]] = mapped_column(String(240))
+    thumbnail_url: Mapped[Optional[str]] = mapped_column(Text)
+    chapters = mapped_column(JSONBContent, nullable=False, default=list)
+    captions_info = mapped_column(JSONBContent, nullable=False, default=dict)
+    analysis_source: Mapped[Optional[str]] = mapped_column(String(40))
     processing_status: Mapped[str] = mapped_column(String(24), nullable=False, default="queued", index=True)
     last_position_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     locked_hour: Mapped[Optional[int]] = mapped_column(Integer)
@@ -275,7 +288,28 @@ class Topic(Base):
     end_seconds: Mapped[float] = mapped_column(Numeric(10, 3), nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     evidence_segment_ids = mapped_column(UUIDArray, nullable=False, default=list)
+    extraction_source: Mapped[Optional[str]] = mapped_column(String(40))
+    confidence: Mapped[Optional[float]] = mapped_column(Numeric(4, 3))
+    key_concepts = mapped_column(JSONBContent, nullable=False, default=list)
+    details = mapped_column(JSONBContent, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
+
+
+class TopicSelection(Base):
+    __tablename__ = "topic_selections"
+    __table_args__ = (
+        UniqueConstraint("user_id", "video_id", name="uq_topic_selection_user_video"),
+    )
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    video_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    topic_ids = mapped_column(JSONBContent, nullable=False, default=list)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow)
 
 
 class TopicProgress(Base):
